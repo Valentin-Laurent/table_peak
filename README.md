@@ -35,6 +35,16 @@ Run `make help` for the full list of dev targets.
 Open <http://localhost:8000/> to play TicTacToe against a trained agent. The
 training entry point is `table_peak.training.loop.train`.
 
+### Train a Skyjo agent
+
+```sh
+.venv/bin/python -m table_peak.training.skyjo_ppo --run runs/skyjo/first --hours 8
+```
+
+It plays itself on the fast simulator and measures itself against hand-written bots as it goes
+(`runs/skyjo/first/log.jsonl`). Ctrl-C, or a file named `STOP` in the run folder, saves and stops;
+the same command resumes.
+
 ## Development
 
 Tooling: `pdm`, `ruff`, `mypy --strict`, `pytest`, `pre-commit` — config in

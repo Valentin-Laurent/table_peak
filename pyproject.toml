@@ -12,6 +12,7 @@ dependencies = [
     "plotext>=5.3",
     "open_spiel>=1.5",
     "dm-tree>=0.1.8",
+    "numba>=0.61",
 ]
 
 [dependency-groups]
@@ -46,6 +47,27 @@ files = ["src", "tests"]
 [[tool.mypy.overrides]]
 module = "plotext"
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "numba"
+ignore_missing_imports = true
+
+# numba infers types at compile time; annotating kernels on raw arrays would add nothing.
+[[tool.mypy.overrides]]
+module = [
+    "table_peak.games.skyjo.fast",
+    "table_peak.agents.skyjo_bots",
+    "table_peak.training.skyjo_env",
+    "table_peak.training.skyjo_ppo",
+    "table_peak.training.skyjo_tune",
+    "tests.games.skyjo.test_fast",
+    "tests.training.test_skyjo_env",
+]
+disallow_untyped_defs = false
+disallow_untyped_calls = false
+disallow_untyped_decorators = false
+disallow_incomplete_defs = false
+disallow_any_generics = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
