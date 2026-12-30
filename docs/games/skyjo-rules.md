@@ -40,6 +40,8 @@ The deck contains **150 cards**:
 5. **Starting player:** highest sum of the two revealed cards; tied players each reveal one tiebreak card from the draw pile, place those tiebreak cards onto the discard pile, and the highest revealed value starts. If that tiebreak draw is still tied, only the still-tied players repeat this draw-until-broken procedure; if the draw pile runs out, keep the current discard top aside, reshuffle the rest into a new draw pile, then restore the kept top. `[CHOSEN]` Magilano specifies the highest sum but not the tiebreak procedure — chose draw-based resolution.
 6. Play proceeds clockwise.
 
+In later rounds of a game, the player who ended the previous round starts. `[CHOSEN]` The single-round engine always uses step 5; the full-game simulator (`games/skyjo/fast.py`) uses this rule from the second round on.
+
 ## Turn structure
 
 On their turn, the active player picks exactly one of two mutually exclusive branches.

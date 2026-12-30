@@ -36,8 +36,8 @@ class HParams:
 
     games_per_update: int = 64
     total_updates: int = 4000
-    lr: float = 1e-3
-    entropy_coef: float = 0.01
+    lr: float = 3e-3
+    entropy_coef: float = 0.03
     value_coef: float = 0.5
     train_temperature: float = 1.0
     random_opponent_fraction: float = 0.7
