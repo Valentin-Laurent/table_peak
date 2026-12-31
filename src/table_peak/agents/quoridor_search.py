@@ -25,6 +25,33 @@ VISIT_BONUS = 50.0
 Evaluator = Callable[[np.ndarray], tuple[np.ndarray, np.ndarray]]
 
 
+def cached(evaluate: Evaluator) -> Evaluator:
+    """Remembers every answer. Games and searches overlap a lot: this saves about two thirds of
+    the network's work in self-play. Make a new one whenever the network changes."""
+    known: dict[bytes, int] = {}
+    logits: list[np.ndarray] = []
+    values: list[float] = []
+
+    def run(planes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        # The first six planes hold the whole position; walls in hand are multiples of 0.2.
+        codes = np.rint(planes[:, :6] * 5).astype(np.int8).reshape(len(planes), -1)
+        where = np.empty(len(planes), dtype=np.int64)
+        new = []
+        for i, code in enumerate(codes):
+            key = code.tobytes()
+            if key not in known:
+                known[key] = len(known)
+                new.append(i)
+            where[i] = known[key]
+        if new:
+            more_logits, more_values = evaluate(planes[new])
+            logits.extend(more_logits)
+            values.extend(more_values)
+        return np.stack([logits[i] for i in where]), np.array([values[i] for i in where])
+
+    return run
+
+
 def num_actions(size: int) -> int:
     return size * size + 2 * (size - 1) ** 2
 
@@ -182,7 +209,11 @@ def _descend(
                 fast.apply(s, a)
                 done[g, leaf] = s[fast.WINNER] >= 0 or s[fast.PLY] >= max_plies
                 if done[g, leaf]:
-                    values[g, leaf] = -1.0 if s[fast.WINNER] >= 0 else 0.0
+                    winner = s[fast.WINNER] if s[fast.WINNER] >= 0 else fast.leader(s)
+                    # After a win the winner is still the current player; the value is for the
+                    # opponent, who would have been next.
+                    ahead = s[fast.WINNER] < 0 and winner == s[fast.CURRENT]
+                    values[g, leaf] = 1.0 if ahead else -1.0
                 else:
                     fast.legal_mask(s, legal[g, leaf])
                     encode(s, planes[g])
@@ -251,6 +282,9 @@ def search(
 
     With ``rng`` moves are sampled as in training; without it, play is deterministic. With no
     simulations, this is the raw network. Roots must not be finished games.
+
+    Games reaching ``max_plies`` go to whoever is ahead in the race. Counting them as draws
+    traps 9x9 training: early games all last too long, so every position looks drawn.
     """
     games = len(roots)
     size = int(roots[0, fast.SIZE])
@@ -274,11 +308,12 @@ def search(
     root_legal = np.empty((games, actions), dtype=np.bool_)
     _prepare(states[:, 0], root_legal, planes)
     legal[:, 0] = root_legal
-    out_logits, out_values = evaluate(planes)
+    out_logits, out_values = (np.array(out, dtype=np.float32) for out in evaluate(planes))
     turned = roots[:, fast.CURRENT] == 1
     logits[:, 0] = np.where(turned[:, None], out_logits[:, turn], out_logits)
     values[:, 0] = out_values
 
+    everyone = np.arange(games)
     noise = np.zeros((games, actions), dtype=np.float32)
     if rng is not None:
         noise = rng.gumbel(size=(games, actions)).astype(np.float32)
@@ -287,7 +322,10 @@ def search(
             sim, wanted, noise, max_plies, states, logits, legal, values, visits, totals, kids,
             path_node, path_action, path_len, done, planes,
         )  # fmt: skip
-        out_logits, out_values = evaluate(planes)
+        leaf = path_node[everyone, path_len]
+        need = np.flatnonzero(~done[everyone, leaf])
+        if len(need):
+            out_logits[need], out_values[need] = evaluate(planes[need])
         _back_up(
             sim, turn, out_logits, out_values, states, logits, values, visits, totals,
             path_node, path_action, path_len, done,

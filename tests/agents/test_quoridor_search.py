@@ -66,3 +66,30 @@ def test_takes_a_win_and_moves_are_legal(black: bool) -> None:
     fast.legal_mask(s, mask)
     assert policy[0][~mask[: policy.shape[1]]].sum() == 0
     assert policy[0].sum() == pytest.approx(1)
+
+
+def test_cache_changes_nothing_but_the_work() -> None:
+    asked = []
+    weights = np.random.default_rng(0).normal(size=(qs.PLANES * 25, qs.num_actions(5)))
+
+    def fake_net(planes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        asked.append(len(planes))
+        flat = planes.reshape(len(planes), -1)
+        return flat @ weights, np.tanh(flat @ weights[:, 0])
+
+    roots = np.stack([_play([]), _play([7]), _play([7, 17]), _play([])])
+    plain = qs.search(roots, fake_net, 32, 100)
+    work = sum(asked)
+    asked.clear()
+    cached = qs.search(roots, qs.cached(fake_net), 32, 100)
+    for a, b in zip(plain, cached, strict=True):
+        np.testing.assert_allclose(a, b, rtol=1e-5)
+    assert sum(asked) < work
+
+
+def test_games_cut_short_go_to_the_player_ahead() -> None:
+    # Player 0 needs 3 more steps, player 1 needs 4; the search may look only one move ahead.
+    s = _play([7, 17, 6, 16], walls=0)
+    _, _, values = qs.search(np.stack([s]), _uniform, 16, int(s[fast.PLY]) + 1)
+    assert fast.leader(s) == 0
+    assert values[0] > 0

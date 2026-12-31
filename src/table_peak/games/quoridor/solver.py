@@ -1,4 +1,4 @@
-"""Exact solution of small Quoridor boards (3x3 and 5x5), by retrograde analysis.
+"""Exact solutions by retrograde analysis: whole games on 3x3 and 5x5, late games on any board.
 
 A placed wall never comes back, so wall configurations form layers by number of walls. Layers
 are solved from the fullest board to the empty one. Within one configuration only the pawns
@@ -11,7 +11,8 @@ A value is a uint8, seen from the player to move:
   DRAW  neither side can force a win
   NONE  not a position of the game (same cell, finished game, or a pawn with no route)
 
-Usage: ``solve(5, 2).value(state)`` with a ``fast`` state row.
+Usage: ``solve(5, 2).value(state)`` with a ``fast`` state row, or ``solve_late(state)`` once few
+walls are left in hand.
 """
 
 from __future__ import annotations
@@ -255,3 +256,142 @@ def solve(size: int, walls: int, start_only: bool = False) -> Solution:
         if start_only and layer + 1 < len(codes):
             tables[layer + 1] = np.empty(0)
     return Solution(size, walls, codes, tables)
+
+
+MAX_ADDED = 7  # walls that fit in a code of solve_late
+
+
+@njit(cache=True)
+def _place(base, code):
+    """``base`` with the walls of ``code`` added. A code lists walls + 1, in base 256."""
+    s = base.copy()
+    n = s[fast.SIZE]
+    mm = (n - 1) ** 2
+    while code:
+        wall = (code & 255) - 1
+        s[fast.WALL + wall % mm] = 1 + wall // mm
+        fast._toggle_wall(s, wall % mm, wall // mm)
+        code >>= 8
+    return s
+
+
+@njit(cache=True)
+def _open_walls(s):
+    """Walls that overlap no other. Whether they shut a pawn in depends on the pawns."""
+    m = s[fast.SIZE] - 1
+    mm = m * m
+    out = []
+    for anchor in range(mm):
+        if s[fast.WALL + anchor]:
+            continue
+        for vertical in (0, 1):
+            gap, along = (m, anchor // m) if vertical else (1, anchor % m)
+            if along > 0 and s[fast.WALL + anchor - gap] == 1 + vertical:
+                continue
+            if along < m - 1 and s[fast.WALL + anchor + gap] == 1 + vertical:
+                continue
+            out.append(anchor + vertical * mm)
+    return np.array(out, dtype=np.int64)
+
+
+@njit(cache=True)
+def _with_wall(code, wall):
+    """The code with one more wall, kept in increasing order so each set has one code."""
+    low = 0
+    shift = 0
+    while code and (code & 255) - 1 < wall:
+        low |= (code & 255) << shift
+        shift += 8
+        code >>= 8
+    return low | (wall + 1) << shift | code << (shift + 8)
+
+
+@njit(cache=True)
+def _next_late_layer(base, codes):
+    out = []
+    for code in codes:
+        for wall in _open_walls(_place(base, code)):
+            out.append(_with_wall(code, wall))
+    return np.unique(np.array(out, dtype=np.int64))
+
+
+@njit(cache=True, parallel=True)
+def _solve_late_layer(base, codes, lefts, next_codes, next_tables, next_first, out):
+    cells = base[fast.SIZE] ** 2
+    ok = np.ones(len(codes), dtype=np.bool_)
+    for i in prange(len(codes)):
+        s = _place(base, codes[i])
+        walls = _open_walls(s) if lefts[0].sum() else np.empty(0, dtype=np.int64)
+        children = np.empty(len(walls), dtype=np.int64)
+        for k in range(len(walls)):
+            children[k] = np.searchsorted(next_codes, _with_wall(codes[i], walls[k]))
+        for j in range(len(lefts)):
+            left0, left1 = lefts[j]
+            kids0 = np.empty((len(walls) if left0 else 0, 2, cells, cells), dtype=np.uint8)
+            kids1 = np.empty((len(walls) if left1 else 0, 2, cells, cells), dtype=np.uint8)
+            for k in range(len(kids0)):
+                kids0[k] = next_tables[children[k], left0 - 1 - next_first]
+            for k in range(len(kids1)):
+                kids1[k] = next_tables[children[k], left0 - next_first]
+            if not _solve_position_set(s, kids0, kids1, out[i, j]):
+                ok[i] = False
+    return ok.all()
+
+
+@dataclass
+class LateSolution:
+    """Every position that can follow ``base``, for any place of the pawns."""
+
+    base: np.ndarray
+    codes: list[np.ndarray]
+    tables: list[np.ndarray]  # as in Solution
+
+    def value(self, s: np.ndarray) -> int:
+        mm = (int(s[fast.SIZE]) - 1) ** 2
+        before, now = self.base[fast.WALL : fast.WALL + mm], s[fast.WALL : fast.WALL + mm]
+        code = 0
+        added = np.flatnonzero(before != now)
+        for anchor in added:
+            code = _with_wall(code, int(anchor) + mm * (int(now[anchor]) - 1))
+        layer = len(added)
+        i = int(np.searchsorted(self.codes[layer], code))
+        first = int(_late_splits(self.base, layer)[0, 0])
+        pawns = int(s[fast.PAWN]), int(s[fast.PAWN + 1])
+        j = int(s[fast.WALLS_LEFT]) - first
+        return int(self.tables[layer][i, j, s[fast.CURRENT], pawns[0], pawns[1]])
+
+
+def _late_splits(base: np.ndarray, added: int) -> np.ndarray:
+    most0, most1 = int(base[fast.WALLS_LEFT]), int(base[fast.WALLS_LEFT + 1])
+    total = most0 + most1 - added
+    return np.array(
+        [(a, total - a) for a in range(most0 + 1) if 0 <= total - a <= most1], dtype=np.int64
+    )
+
+
+def solve_late(base: np.ndarray) -> LateSolution:
+    """Solve everything that can follow ``base``. Two walls left in hand take about a second;
+    each further one multiplies time and memory by up to the number of free wall slots."""
+    left = int(base[fast.WALLS_LEFT] + base[fast.WALLS_LEFT + 1])
+    if left > MAX_ADDED:
+        raise ValueError(f"at most {MAX_ADDED} walls left in hand, got {left}")
+    codes = [np.zeros(1, dtype=np.int64)]
+    for _ in range(left):
+        if not len(_open_walls(_place(base, codes[-1][0]))) and len(codes[-1]) == 1:
+            break
+        codes.append(_next_late_layer(base, codes[-1]))
+    cells = int(base[fast.SIZE]) ** 2
+    tables: list[np.ndarray] = [np.empty(0)] * len(codes)
+    next_codes = np.empty(0, dtype=np.int64)
+    next_tables = np.empty((0, 1, 2, cells, cells), dtype=np.uint8)
+    next_first = 0
+    for layer in reversed(range(len(codes))):
+        lefts = _late_splits(base, layer)
+        out = np.empty((len(codes[layer]), len(lefts), 2, cells, cells), dtype=np.uint8)
+        if not _solve_late_layer(
+            base, codes[layer], lefts, next_codes, next_tables, next_first, out
+        ):
+            raise OverflowError("a forced win is longer than a uint8 can hold")
+        tables[layer] = out
+        next_codes, next_tables, next_first = codes[layer], out, int(lefts[0, 0])
+    return LateSolution(base.copy(), codes, tables)

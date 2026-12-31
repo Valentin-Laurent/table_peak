@@ -118,6 +118,18 @@ def distances(s, player, dist):
 
 
 @njit(cache=True)
+def leader(s):
+    """Who would win a pure race from here: a way to settle games that are cut short."""
+    dist = np.empty(MAX_CELLS, dtype=np.int16)
+    steps = np.empty(2, dtype=np.int16)
+    for player in (0, 1):
+        distances(s, player, dist)
+        steps[player] = dist[s[PAWN + player]]
+    me = s[CURRENT]
+    return me if steps[me] <= steps[1 - me] else 1 - me
+
+
+@njit(cache=True)
 def _reaches_goal(s, player):
     n = s[SIZE]
     seen = np.zeros(MAX_CELLS, dtype=np.bool_)
