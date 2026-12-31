@@ -253,3 +253,14 @@ def act(states, rngs, rows, actions, orders):
     for k in prange(len(rows)):
         i = rows[k]
         step(states[i], _real_action(actions[k], orders[k]), rngs[i])
+
+
+@njit(cache=True)
+def deal_next(states, rngs, live):
+    """Deal the next round in every live game whose round is over; retire finished games."""
+    for i in range(len(states)):
+        if live[i] and states[i, PHASE] == ROUND_OVER:
+            if game_over(states[i]):
+                live[i] = False
+            else:
+                next_round(states[i], rngs[i])

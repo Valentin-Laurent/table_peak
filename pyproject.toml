@@ -60,12 +60,17 @@ module = [
     "table_peak.games.quoridor.solver",
     "table_peak.games.skyjo.fast",
     "table_peak.agents.skyjo_bots",
+    "table_peak.agents.skyjo_lookahead",
+    "table_peak.training.skyjo_critic",
+    "table_peak.training.skyjo_distill",
     "table_peak.training.skyjo_env",
     "table_peak.training.skyjo_ppo",
     "table_peak.training.skyjo_tune",
     "tests.games.quoridor.test_fast",
     "tests.games.skyjo.test_fast",
     "tests.training.test_skyjo_env",
+    "tests.training.test_skyjo_lookahead",
+    "tests.training.test_skyjo_ppo",
 ]
 disallow_untyped_defs = false
 disallow_untyped_calls = false
