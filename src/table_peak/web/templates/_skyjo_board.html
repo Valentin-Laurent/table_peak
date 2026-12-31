@@ -170,7 +170,13 @@
                 <button type="submit">Deal the next round</button>
             </form>
             {% endif %}
+            {% if view.opponents | length == 1 %}
+            <button type="button" hx-get="/games/{{ view.game_id }}/review" hx-target="#review"
+                    hx-disabled-elt="this" hx-indicator="#reviewing">Review this round</button>
+            <span id="reviewing" class="htmx-indicator">simulating, about 15 seconds…</span>
+            {% endif %}
         </div>
+        <div id="review"></div>
         {% endif %}
     </div>
 </div>

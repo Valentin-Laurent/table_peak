@@ -33,7 +33,8 @@ make test                  # run the test suite
 Run `make help` for the full list of dev targets.
 
 Open <http://localhost:8000/> to play. "Skyjo against the trained agent" is a full game to 100
-points against the strongest agent so far. The TicTacToe training entry point is
+points against the strongest agent so far. After each round, "Review this round" shows what your
+decisions cost, by simulating the alternatives. The TicTacToe training entry point is
 `table_peak.training.loop.train`.
 
 ### Train a Skyjo agent
