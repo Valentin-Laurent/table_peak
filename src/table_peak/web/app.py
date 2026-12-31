@@ -23,6 +23,7 @@ from table_peak.web.skyjo_play import (
     advance_one_bot_turn,
     is_game_over,
     new_skyjo_session,
+    review_round,
     start_next_round,
     totals_now,
 )
@@ -206,6 +207,23 @@ def next_round(
     store.save(game_id, session)
     view = _render(session, game_id)
     return templates.TemplateResponse(request, view.partial, {"view": view})
+
+
+@app.get("/games/{game_id}/review", response_class=HTMLResponse)
+def round_review(
+    game_id: str,
+    request: Request,
+    store: Annotated[InMemorySessionStore, Depends(get_store)],
+) -> HTMLResponse:
+    """Skyjo: what each decision of the finished round cost. Takes some seconds."""
+    session = store.get(game_id)
+    if session is None:
+        raise HTTPException(status_code=404)
+    if session.game != "skyjo" or not session.state.is_terminal or len(session.agents) != 2:
+        raise HTTPException(status_code=409, detail="Only finished two-player rounds")
+    return templates.TemplateResponse(
+        request, "_skyjo_review.html", {"review": review_round(session)}
+    )
 
 
 @app.get("/games/{game_id}/board", response_class=HTMLResponse)

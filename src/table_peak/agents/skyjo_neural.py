@@ -34,7 +34,8 @@ def export(checkpoint: str | Path, out: str | Path = WEIGHTS) -> None:
     saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
     net = {k: v.half() if v.is_floating_point() else v for k, v in saved["net"].items()}
     Path(out).parent.mkdir(parents=True, exist_ok=True)
-    torch.save({"config": saved["config"], "net": net}, out)
+    table = torch.from_numpy(saved["table"]).float()
+    torch.save({"config": saved["config"], "net": net, "table": table}, out)
 
 
 @cache
@@ -43,6 +44,22 @@ def load_net(path: Path = WEIGHTS) -> torch.nn.Module:
     net = build(saved["config"])
     net.load_state_dict(saved["net"])
     return net.eval()
+
+
+@cache
+def load_table(path: Path = WEIGHTS) -> np.ndarray:
+    """The chance of winning the game between rounds: see ``skyjo_env.win_chance``."""
+    table: np.ndarray = torch.load(path, map_location="cpu", weights_only=True)["table"].numpy()
+    return table.astype(np.float64)
+
+
+def observe(row: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The network's view of a simulator row: observation, legal moves, order of the slots."""
+    obs = np.zeros((1, OBS_SIZE), dtype=np.float32)
+    mask = np.zeros((1, fast.NUM_ACTIONS), dtype=np.bool_)
+    order = np.zeros((1, fast.SLOTS), dtype=np.int64)
+    encode_batch(row[None], obs, mask, order)
+    return obs, mask, order
 
 
 def to_row(inner: Any, totals: tuple[int, int] = (0, 0)) -> np.ndarray:
@@ -84,7 +101,7 @@ def _to_fast_slot(slot: int, columns: int) -> int:
     return slot // columns * COLUMNS + slot % columns
 
 
-def _to_action(move: int, inner: Any) -> Action:
+def to_action(move: int, inner: Any) -> Action:
     """The reference engine's action for a simulator move."""
     if move == 0:
         return sk.encode_draw_deck()
@@ -111,14 +128,11 @@ class SkyjoNeuralAgent:
         if sk.decode(legal[0]).kind == sk.ActionKind.REVEAL_INITIAL:
             return sk.encode_reveal_initial(0, 1)  # two different columns, as in training
         inner = cast(Any, state).inner
-        obs = np.zeros((1, OBS_SIZE), dtype=np.float32)
-        mask = np.zeros((1, fast.NUM_ACTIONS), dtype=np.bool_)
-        order = np.zeros((1, fast.SLOTS), dtype=np.int64)
-        encode_batch(to_row(inner, self._totals)[None], obs, mask, order)
+        obs, mask, order = observe(to_row(inner, self._totals))
         with torch.no_grad():
             logits, _ = self._net(torch.from_numpy(obs), torch.from_numpy(mask))
         move = int(logits.argmax(-1))
         if move > 0:  # from the network's sorted slot to the simulator's
             base = fast.FLIP if move >= fast.FLIP else fast.PLACE
             move = base + int(order[0, move - base])
-        return _to_action(move, inner)
+        return to_action(move, inner)

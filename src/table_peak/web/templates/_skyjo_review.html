@@ -1,0 +1,20 @@
+<table class="scores">
+    <tr><th></th><th>decisions</th><th>average cost</th></tr>
+    {% for name, count, cost in review.summary %}
+    <tr><td>{{ name }}</td><td>{{ count }}</td><td>{{ "%.1f"|format(cost) }}</td></tr>
+    {% endfor %}
+</table>
+<p class="tag">Cost: points of win chance lost against the best option, if the trained agent played on.</p>
+{% if review.mistakes %}
+<table class="scores">
+    <tr><th>your turn</th><th>situation</th><th>you played</th><th>better</th><th>cost</th></tr>
+    {% for d in review.mistakes %}
+    <tr>
+        <td>{{ d.turn }}</td><td>{{ d.situation }}</td><td>{{ d.played }}</td><td>{{ d.best }}</td>
+        <td>{{ "%.1f"|format(100 * d.cost) }} ± {{ "%.1f"|format(100 * d.margin) }}</td>
+    </tr>
+    {% endfor %}
+</table>
+{% else %}
+<p>No clear mistakes in this round.</p>
+{% endif %}

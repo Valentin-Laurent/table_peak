@@ -253,3 +253,16 @@ def test_next_round_route_deals_again_and_shows_totals(client: TestClient) -> No
 def test_trained_agent_needs_two_players(client: TestClient) -> None:
     r = client.post("/games", data={"game": "skyjo", "bots": "Trained", "num_players": "3"})
     assert r.status_code == 400
+
+
+def test_review_route_scores_the_finished_round(client: TestClient) -> None:
+    r = client.post("/games", data={"game": "skyjo", "bots": "Trained"}, follow_redirects=False)
+    game_id = str(r.headers["location"]).rsplit("/", 1)[-1]
+    assert client.get(f"/games/{game_id}/review").status_code == 409
+    store = app.dependency_overrides[get_store]()
+    session = store.get(game_id)
+    _finish_round(session, seed=1)
+    assert "Review this round" in client.get(f"/games/{game_id}").text
+    html = client.get(f"/games/{game_id}/review").text
+    assert "average cost" in html
+    assert "you played" in html  # random play makes clear mistakes

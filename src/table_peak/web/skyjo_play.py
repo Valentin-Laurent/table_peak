@@ -14,11 +14,13 @@ at a time so every move is visible.
 from __future__ import annotations
 
 import random
+from dataclasses import dataclass
 from typing import Any, cast
 
 from table_peak.agents.base import Agent
 from table_peak.agents.random import RandomAgent
 from table_peak.agents.skyjo_neural import SkyjoNeuralAgent
+from table_peak.agents.skyjo_review import Decision, review
 from table_peak.games.base import PlayerId
 from table_peak.games.skyjo import SkyjoGameWrapper
 from table_peak.games.skyjo import actions as sk
@@ -92,6 +94,29 @@ def start_next_round(session: GameSession, seed: int) -> None:
         if isinstance(agent, SkyjoNeuralAgent):
             session.agents[p] = SkyjoNeuralAgent((totals[0], totals[1]))
     advance_bot_setup(session)
+
+
+@dataclass(frozen=True, slots=True)
+class RoundReview:
+    summary: tuple[tuple[str, int, float], ...]  # name, decisions, average cost in points
+    mistakes: tuple[Decision, ...]  # the human's, costliest first
+
+
+def review_round(session: GameSession, worst: int = 5) -> RoundReview:
+    """Score every decision of the finished round, for both players."""
+    if not session.state.is_terminal or len(session.agents) != 2:
+        raise ValueError("only finished two-player rounds can be reviewed")
+    totals = session.totals or {0: 0, 1: 0}
+    decisions = review(cast(Any, session.state).inner, (totals[0], totals[1]))
+    summary = []
+    for seat in sorted(session.agents):
+        costs = [100 * d.cost for d in decisions if d.seat == seat]
+        name = "You" if session.agents[seat] is None else f"Bot {seat}"
+        summary.append((name, len(costs), sum(costs) / max(len(costs), 1)))
+    # Costs within the margin of error may be no mistakes at all.
+    clear = [d for d in decisions if session.agents[d.seat] is None and d.cost > d.margin]
+    clear.sort(key=lambda d: -d.cost)
+    return RoundReview(tuple(summary), tuple(clear[:worst]))
 
 
 def advance_one_bot_turn(session: GameSession) -> None:

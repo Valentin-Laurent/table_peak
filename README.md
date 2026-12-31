@@ -33,7 +33,8 @@ make test                  # run the test suite
 Run `make help` for the full list of dev targets.
 
 Open <http://localhost:8000/> to play. "Skyjo against the trained agent" is a full game to 100
-points against the strongest agent so far. The TicTacToe training entry point is
+points against the strongest agent so far. After each round, "Review this round" shows what your
+decisions cost, by simulating the alternatives. The TicTacToe training entry point is
 `table_peak.training.loop.train`.
 
 ### Train a Skyjo agent
@@ -47,8 +48,8 @@ It plays itself on the fast simulator and measures itself against hand-written b
 the same command resumes.
 
 These settings win 71.5% of full games against the strongest hand-written bot after about 40
-minutes on 4 cores. Resuming for 50 more minutes with `--anneal 1.5e8` gave the agent in the web
-app: 73.7%, and 53.4% against the 40-minute one.
+minutes on 4 cores. The agent in the web app was resumed twice from there, with `--anneal 1.5e8`
+and then `3.4e8`, about 3 hours in all: 74.5%.
 
 ```sh
 .venv/bin/python -m table_peak.training.skyjo_ppo --run runs/skyjo/col --hours 0.7 \
