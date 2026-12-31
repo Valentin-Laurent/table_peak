@@ -27,6 +27,7 @@ _GAME_TYPE = pyspiel.GameType(
     parameter_specification={
         "num_players": 2,
         "seed": 0,
+        "starting_player": -1,  # -1: the highest reveal starts, as in a game's first round
     },
 )
 
@@ -38,6 +39,9 @@ class SkyjoGame(pyspiel.Game):  # type: ignore[misc]
         seed = int(params.get("seed", 0))
         if not 2 <= num_players <= 8:
             raise ValueError(f"num_players={num_players} out of [2, 8]")
+        starting_player = int(params.get("starting_player", -1))
+        if not -1 <= starting_player < num_players:
+            raise ValueError(f"starting_player={starting_player} out of [-1, {num_players})")
         # Theoretical bounds for round score after doubling. Worst case: all 12s, doubled.
         max_score = 12 * 12 * 2  # very loose upper bound, fine for pyspiel utility bounds
         min_score = -2 * 12 * 2
@@ -52,9 +56,15 @@ class SkyjoGame(pyspiel.Game):  # type: ignore[misc]
         super().__init__(_GAME_TYPE, info, params)
         self._num_players = num_players
         self._seed = seed
+        self._starting_player = starting_player
 
     def new_initial_state(self) -> SkyjoState:
-        return SkyjoState(self, num_players=self._num_players, seed=self._seed)
+        return SkyjoState(
+            self,
+            num_players=self._num_players,
+            seed=self._seed,
+            starting_player=self._starting_player if self._starting_player >= 0 else None,
+        )
 
     def make_py_observer(self, iig_obs_type: Any = None, params: Any = None) -> Any:
         from table_peak.games.skyjo.observer import SkyjoObserver

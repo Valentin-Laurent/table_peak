@@ -23,6 +23,7 @@ class GameSession:
     applies human actions to `state` directly; bots are called via `Agent.act`.
 
     `game` selects the renderer (and is the key into the renderer registry).
+    `totals` is for games of several rounds (Skyjo): points before the current one.
     Mutable by design: `advance_bots` and the web layer replace `state` after
     each bot move; `agents` and `game` are unchanged after construction.
     """
@@ -31,6 +32,7 @@ class GameSession:
     agents: dict[PlayerId, Agent | None]
     game: str = "tic_tac_toe"
     last_event: str | None = None
+    totals: dict[PlayerId, int] | None = None
 
 
 def advance_bots(session: GameSession) -> None:

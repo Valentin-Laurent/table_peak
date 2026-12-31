@@ -1,4 +1,8 @@
-"""Build a web GameSession for Skyjo: human at seat 0, Random bots elsewhere.
+"""Build a web GameSession for Skyjo: human at seat 0, bots elsewhere.
+
+`state` is one round. The session keeps the points of earlier rounds in `totals`, and
+`start_next_round` deals again until someone reaches 100. The bots are Random, or the trained
+agent for two players.
 
 The deal is auto-resolved by the adapter, dropping the human onto their own
 SETUP_COMMIT turn so they pick which two cards to reveal. Bot setup commits are
@@ -10,16 +14,18 @@ at a time so every move is visible.
 from __future__ import annotations
 
 import random
-from typing import Any
+from typing import Any, cast
 
 from table_peak.agents.base import Agent
 from table_peak.agents.random import RandomAgent
+from table_peak.agents.skyjo_neural import SkyjoNeuralAgent
 from table_peak.games.base import PlayerId
 from table_peak.games.skyjo import SkyjoGameWrapper
 from table_peak.games.skyjo import actions as sk
 from table_peak.web.sessions import GameSession
 
 HUMAN_SEAT = 0
+GAME_END = 100
 
 
 def _in_setup(state: Any) -> bool:
@@ -41,19 +47,51 @@ def advance_bot_setup(session: GameSession) -> None:
         session.state = session.state.apply_action(agent.act(session.state))
 
 
-def new_skyjo_session(num_players: int, seed: int = 0) -> GameSession:
+def new_skyjo_session(num_players: int, seed: int = 0, trained: bool = False) -> GameSession:
     if not 2 <= num_players <= 8:
         raise ValueError(f"num_players must be in [2, 8], got {num_players}")
+    if trained and num_players != 2:
+        raise ValueError("the trained agent plays two-player games only")
     state = SkyjoGameWrapper(num_players=num_players, seed=seed).new_initial_state()
     agents: dict[PlayerId, Agent | None] = {HUMAN_SEAT: None}
     for p in range(num_players):
         if p != HUMAN_SEAT:
-            agents[p] = RandomAgent(random.Random(seed + 1 + p))
-    session = GameSession(game="skyjo", state=state, agents=agents)
+            agents[p] = SkyjoNeuralAgent() if trained else RandomAgent(random.Random(seed + 1 + p))
+    totals = dict.fromkeys(range(num_players), 0)
+    session = GameSession(game="skyjo", state=state, agents=agents, totals=totals)
     # Human (seat 0) commits first, so this is a no-op today; kept for robustness
     # if seat order ever changes. Leaves the human on their setup-reveal turn.
     advance_bot_setup(session)
     return session
+
+
+def totals_now(session: GameSession) -> dict[PlayerId, int]:
+    """Everyone's points, with the current round's once it is over."""
+    totals = session.totals or dict.fromkeys(session.agents, 0)
+    if not session.state.is_terminal:
+        return dict(totals)
+    scores = cast(Any, session.state).inner.round_scores()
+    return {p: totals[p] + scores[p] for p in totals}
+
+
+def is_game_over(session: GameSession) -> bool:
+    return session.state.is_terminal and max(totals_now(session).values()) >= GAME_END
+
+
+def start_next_round(session: GameSession, seed: int) -> None:
+    """Bank the finished round's points and deal again; whoever ended the round starts."""
+    if not session.state.is_terminal or is_game_over(session):
+        raise ValueError("no next round: the round is not over, or the game is")
+    totals = totals_now(session)
+    ender = cast(Any, session.state).inner._round_ender
+    game = SkyjoGameWrapper(num_players=len(totals), seed=seed, starting_player=ender)
+    session.totals = totals
+    session.state = game.new_initial_state()
+    session.last_event = None
+    for p, agent in session.agents.items():
+        if isinstance(agent, SkyjoNeuralAgent):
+            session.agents[p] = SkyjoNeuralAgent((totals[0], totals[1]))
+    advance_bot_setup(session)
 
 
 def advance_one_bot_turn(session: GameSession) -> None:

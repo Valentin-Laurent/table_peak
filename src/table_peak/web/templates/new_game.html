@@ -39,6 +39,16 @@
 
     <form action="/games" method="post">
         <fieldset>
+            <legend>Skyjo against the trained agent</legend>
+            <input type="hidden" name="game" value="skyjo">
+            <input type="hidden" name="bots" value="Trained">
+            <p>Two players, rounds until someone reaches 100 points. The lowest total wins.</p>
+            <button type="submit">Play the trained agent</button>
+        </fieldset>
+    </form>
+
+    <form action="/games" method="post">
+        <fieldset>
             <legend>Skyjo (you vs Random bots)</legend>
             <input type="hidden" name="game" value="skyjo">
             <label>

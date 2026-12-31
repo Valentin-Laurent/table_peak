@@ -250,6 +250,6 @@ def test_terminal_shows_sorted_scores_and_no_clickable_cards() -> None:
     assert view.draw_pile_clickable is False
     assert view.awaiting_bot is False
     assert all(not card.clickable for card in view.you.cards)
-    scores = [score for _label, score in view.final_scores]
+    scores = [score for _label, score, _total in view.final_scores]
     assert scores == sorted(scores)  # ascending; lowest wins
     assert "Round over" in view.status

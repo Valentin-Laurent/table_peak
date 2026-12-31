@@ -27,7 +27,13 @@ class Phase(Enum):
 class SkyjoState(pyspiel.State):  # type: ignore[misc]
     """Skyjo single-round state. See spec for phase semantics."""
 
-    def __init__(self, game: pyspiel.Game, num_players: int, seed: int):
+    def __init__(
+        self,
+        game: pyspiel.Game,
+        num_players: int,
+        seed: int,
+        starting_player: int | None = None,
+    ):
         super().__init__(game)
         self._num_players: int = num_players
         self._seed: int = seed
@@ -46,7 +52,7 @@ class SkyjoState(pyspiel.State):  # type: ignore[misc]
         self._grids: list[Grid] | None = None
         self._setup_commits: dict[int, tuple[int, int]] = {}
         self._setup_committer: int = 0
-        self._starting_player: int | None = None
+        self._starting_player: int | None = starting_player  # None: the reveals decide
 
         # Main-play state
         self._current_player_index: int = -1
@@ -257,6 +263,13 @@ class SkyjoState(pyspiel.State):  # type: ignore[misc]
             new_grids.append(g)
             sums[p] = g.value(i) + g.value(j)
         self._grids = new_grids
+        if self._starting_player is None:
+            self._starting_player = self._pick_starter(sums)
+        self._current_player_index = self._starting_player
+        self._phase = Phase.MAIN_PLAY
+
+    def _pick_starter(self, sums: dict[int, int]) -> int:
+        """The highest reveal starts; ties are broken by drawing cards."""
         max_sum = max(sums.values())
         tied = [p for p, s in sums.items() if s == max_sum]
         while len(tied) > 1:
@@ -267,9 +280,7 @@ class SkyjoState(pyspiel.State):  # type: ignore[misc]
                 draws[p] = card
             max_draw = max(draws.values())
             tied = [p for p, v in draws.items() if v == max_draw]
-        self._starting_player = tied[0]
-        self._current_player_index = self._starting_player
-        self._phase = Phase.MAIN_PLAY
+        return tied[0]
 
     def _draw_tiebreak_card(self) -> int:
         """Sample one card from _remaining_deck_counts using _rng_tiebreak."""
