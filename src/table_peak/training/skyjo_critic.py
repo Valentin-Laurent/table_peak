@@ -19,7 +19,7 @@ import torch
 
 from table_peak.games.skyjo.fast import CURRENT, NUM_ACTIONS, SLOTS, new_games
 from table_peak.training import skyjo_env as env
-from table_peak.training.skyjo_ppo import REWARD_SCALE, SkyjoNet, load, pick_device
+from table_peak.training.skyjo_ppo import REWARD_SCALE, build, load, pick_device
 
 
 class Critic:
@@ -27,7 +27,9 @@ class Critic:
         self.args = args
         self.device = args.device or pick_device()
         self.player, self.table = load(args.agent, self.device)
-        self.net = SkyjoNet(args.width, args.depth).to(self.device)
+        self.net = build({"kind": args.net, "width": args.width, "depth": args.depth}).to(
+            self.device
+        )
         if os.path.exists(args.out):
             self.net.load_state_dict(load(args.out, self.device)[0].state_dict())
             print("continuing from", args.out, flush=True)
@@ -124,6 +126,7 @@ def main() -> None:
     p.add_argument("--out", required=True)
     p.add_argument("--hours", type=float, default=0.5)
     p.add_argument("--device", default="")
+    p.add_argument("--net", default="columns", choices=["columns", "slots"])
     p.add_argument("--width", type=int, default=384)
     p.add_argument("--depth", type=int, default=3)
     p.add_argument("--envs", type=int, default=2048)

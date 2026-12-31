@@ -42,7 +42,7 @@ from table_peak.games.skyjo.fast import (
     step,
     unseen_counts,
 )
-from table_peak.training.skyjo_env import OBS_SIZE, _encode, _real_action, win_chance
+from table_peak.training.skyjo_env import OBS_SIZE, _encode, _real_action, encode_batch, win_chance
 
 DRAWS = NUM_VALUES + 1  # row 0: the card already known; row 1 + k: drawing card k
 MAX_LEAVES = 4096
@@ -182,6 +182,7 @@ class Lookahead:
         self.critic = critic or net
         self.keep, self.chunk = keep, chunk
         self.device = next(net.parameters()).device
+        self.after_draw = None
         shape = (chunk, MAX_LEAVES)
         self.obs = np.empty((*shape, OBS_SIZE), dtype=np.float32)
         self.masks = np.empty((*shape, NUM_ACTIONS), dtype=np.bool_)
@@ -247,17 +248,36 @@ class Lookahead:
             value = -self._forward(self.critic, leaves, legal)[1].cpu().numpy()
             at = 0
             for i in range(n):
-                m = sizes[i]
-                index = (self.row_of[i, :m], self.action_of[i, :m])
-                np.add.at(q[i], index, self.weight[i, :m] * value[at : at + m])
-                at += m
+                size = sizes[i]
+                index = (self.row_of[i, :size], self.action_of[i, :size])
+                np.add.at(q[i], index, self.weight[i, :size] * value[at : at + size])
+                at += size
         q[~wanted] = -np.inf
         best = q[:, 0].copy()
         if len(can_draw):
             after = q[can_draw, 1:].max(-1)
+            if self.after_draw is not None:
+                self.after_draw.append((o[p > 0], m[p > 0], q[can_draw, 1:][p > 0]))
             best[can_draw, 0] = (prob[can_draw] * np.where(prob[can_draw] > 0, after, 0)).sum(-1)
         # With an empty deck (never seen in real play) a draw reshuffles the pile: not examined.
         return best
+
+    def lessons(self, states, rngs):
+        """(observations, masks, action values) for these states and for every possible draw.
+
+        Looking ahead from the start of a turn also values each move after each draw, so one
+        state yields up to 16 lessons for a policy to learn from.
+        """
+        n = len(states)
+        obs = np.zeros((n, OBS_SIZE), dtype=np.float32)
+        masks = np.zeros((n, NUM_ACTIONS), dtype=np.bool_)
+        encode_batch(states, obs, masks, np.zeros((n, SLOTS), dtype=np.int64))
+        self.after_draw = []
+        best = self.q_values(states, rngs)
+        parts = [(obs, masks, best), *self.after_draw]
+        self.after_draw = None
+        o, m, q = (np.concatenate(x) for x in zip(*parts, strict=True))
+        return best, o, m, q
 
     def actions(self, states, rngs):
         return self.q_values(states, rngs).argmax(-1)

@@ -62,3 +62,11 @@ def test_a_constant_critic_makes_every_choice_equal() -> None:
 def test_plays_whole_games() -> None:
     look = _lookahead()
     assert match(look.net, RANDOM, 3, lookahead=look).shape == (3,)
+
+
+def test_lessons_cover_every_draw() -> None:
+    states, rngs = fast.new_games(np.arange(4))
+    best, obs, masks, q = _lookahead(keep=0.0).lessons(states, rngs)
+    assert len(obs) == len(masks) == len(q) == 4 * 16
+    assert (q[:4] == best).all()
+    assert (np.isfinite(q[4:]) == masks[4:]).all()

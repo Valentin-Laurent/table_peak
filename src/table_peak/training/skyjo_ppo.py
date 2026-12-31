@@ -15,6 +15,7 @@ import signal
 import time
 from collections import deque
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -22,7 +23,7 @@ from torch import nn
 
 from table_peak.agents.skyjo_bots import GREEDY, HEURISTIC, rate
 from table_peak.agents.skyjo_lookahead import Lookahead
-from table_peak.games.skyjo.fast import CURRENT, NUM_ACTIONS, SLOTS, TOTAL, new_games
+from table_peak.games.skyjo.fast import CURRENT, NUM_ACTIONS, NUM_VALUES, SLOTS, TOTAL, new_games
 from table_peak.training import skyjo_env as env
 
 REWARD_SCALE = 6.0  # win-chance changes are small; this brings returns near unit size
@@ -33,7 +34,7 @@ class SkyjoNet(nn.Module):
 
     def __init__(self, width: int = 512, depth: int = 3):
         super().__init__()
-        self.config = {"width": width, "depth": depth}
+        self.config: dict[str, object] = {"width": width, "depth": depth}
         layers: list[nn.Module] = []
         size = env.OBS_SIZE
         for _ in range(depth):
@@ -50,10 +51,85 @@ class SkyjoNet(nn.Module):
         return self.policy(h).masked_fill(~mask, -1e9), self.value(h).squeeze(-1)
 
 
-def load(path: str | Path, device: str = "cpu") -> tuple[SkyjoNet, np.ndarray]:
+class ColumnNet(nn.Module):
+    """Reads each column as a whole, together with the card in play.
+
+    Scoring in Skyjo happens by column, and a column has under a thousand distinct contents,
+    so each gets its own learned vector, as does each pairing with the card in play. Columns
+    share these vectors and the move head, so what is learned for one holds for all four.
+    """
+
+    KINDS = env.SLOT_KINDS
+    CARDS = NUM_VALUES
+    number: torch.Tensor
+    steps: torch.Tensor
+    cards: torch.Tensor
+
+    def __init__(self, width: int = 256, depth: int = 2, token: int = 64):
+        super().__init__()
+        self.config: dict[str, object] = {
+            "kind": "columns", "width": width, "depth": depth, "token": token,
+        }  # fmt: skip
+        # Observations sort each column, so only non-increasing triples occur: 969 of them.
+        k = self.KINDS
+        triples = [(a, b, c) for a in range(k) for b in range(a + 1) for c in range(b + 1)]
+        contents = self.contents = len(triples)
+        number = torch.zeros(k**3, dtype=torch.long)
+        for i, (a, b, c) in enumerate(triples):
+            number[(a * k + b) * k + c] = i
+        self.alone = nn.Embedding(2 * contents, token)
+        self.paired = nn.Embedding(2 * contents * self.CARDS, token)
+        nn.init.normal_(self.alone.weight, std=0.1)
+        nn.init.zeros_(self.paired.weight)
+        self.rest = env.OBS_SIZE - 2 * SLOTS * self.KINDS
+        layers: list[nn.Module] = []
+        size = 2 * token + self.rest
+        for _ in range(depth):
+            layers += [nn.Linear(size, width), nn.LayerNorm(width), nn.ReLU()]
+            size = width
+        self.body = nn.Sequential(*layers)
+        self.value = nn.Linear(width, 1)
+        self.draw = nn.Linear(width, 1)
+        self.join = nn.Linear(width, token)
+        self.move = nn.Sequential(nn.Linear(token, token), nn.ReLU(), nn.Linear(token, 6))
+        nn.init.orthogonal_(self.move[-1].weight, 0.01)
+        nn.init.zeros_(self.move[-1].bias)
+        steps = torch.arange(self.KINDS).float()[:, None] * torch.tensor(
+            [[self.KINDS**2, self.KINDS, 1]]
+        )
+        self.register_buffer("number", number, persistent=False)
+        self.register_buffer("steps", steps.T.reshape(-1), persistent=False)
+        self.register_buffer("cards", torch.arange(self.CARDS).float(), persistent=False)
+
+    def forward(self, obs: torch.Tensor, mask: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        n = len(obs)
+        rest = obs[:, -self.rest :]
+        content = (obs[:, : -self.rest].reshape(n, 8, 3 * self.KINDS) @ self.steps).long()
+        content = self.number[content]
+        content[:, 4:] += self.contents
+        # The card in play is the one just drawn, or else the top of the pile.
+        top, drawn = rest[:, : self.CARDS], rest[:, self.CARDS : 2 * self.CARDS]
+        has_drawn = drawn.sum(1, keepdim=True)
+        card = ((drawn + (1 - has_drawn) * top) @ self.cards).long()
+        columns = self.alone(content) + self.paired(content * self.CARDS + card[:, None])
+        summary = columns.reshape(n, 2, 4, -1).sum(2).reshape(n, -1)
+        h = self.body(torch.cat([summary, rest], 1))
+        moves = self.move(torch.relu(columns[:, :4] + self.join(h)[:, None]))
+        # Per column: three "place" logits, then three "flip" logits.
+        place, flip = moves[:, :, :3].reshape(n, 12), moves[:, :, 3:].reshape(n, 12)
+        logits = torch.cat([self.draw(h), place, flip], 1)
+        return logits.masked_fill(~mask, -1e9), self.value(h).squeeze(-1)
+
+
+def build(config: dict[str, Any]) -> SkyjoNet | ColumnNet:
+    options = {k: v for k, v in config.items() if k != "kind"}
+    return ColumnNet(**options) if config.get("kind") == "columns" else SkyjoNet(**options)
+
+
+def load(path: str | Path, device: str = "cpu") -> tuple[SkyjoNet | ColumnNet, np.ndarray]:
     """The network of a checkpoint and its win table."""
     saved = torch.load(path, map_location=device, weights_only=False)
-    net = SkyjoNet(**saved["config"]).to(device)
+    net = build(saved["config"]).to(device)
     net.load_state_dict(saved["net"])
     return net, saved["table"]
 
@@ -66,7 +142,7 @@ def pick_device() -> str:
 
 @torch.no_grad()
 def match(
-    net: SkyjoNet,
+    net: SkyjoNet | ColumnNet,
     bot: np.ndarray,
     pairs: int,
     seed: int = 1_000_000_000,
@@ -105,7 +181,9 @@ class Trainer:
         self.run = Path(args.run)
         self.run.mkdir(parents=True, exist_ok=True)
         self.device = args.device or pick_device()
-        self.net = SkyjoNet(args.width, args.depth).to(self.device)
+        self.net = build({"kind": args.net, "width": args.width, "depth": args.depth}).to(
+            self.device
+        )
         self.opt = torch.optim.Adam(self.net.parameters(), lr=args.lr, eps=1e-5)
         self.iteration, self.decisions = 0, 0
         self.results: deque[np.ndarray] = deque(maxlen=20)
@@ -284,6 +362,7 @@ def main() -> None:
     p.add_argument("--hours", type=float, default=1.0)
     p.add_argument("--device", default="")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--net", default="columns", choices=["columns", "slots"])
     p.add_argument("--width", type=int, default=512)
     p.add_argument("--depth", type=int, default=3)
     p.add_argument("--envs", type=int, default=4096)
