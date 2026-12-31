@@ -37,6 +37,10 @@ points against the strongest agent so far. After each round, "Review this round"
 decisions cost, by simulating the alternatives. The TicTacToe training entry point is
 `table_peak.training.loop.train`.
 
+### Play on a phone
+
+[`mobile/`](mobile/) is an installable, offline version of the three games with the agents built in.
+
 ### Train a Skyjo agent
 
 ```sh
