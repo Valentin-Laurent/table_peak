@@ -60,6 +60,8 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = [
     "table_peak.agents.quoridor_search",
+    "table_peak.analysis.quoridor_games",
+    "table_peak.analysis.quoridor_rules",
     "table_peak.games.quoridor.fast",
     "table_peak.games.quoridor.solver",
     "table_peak.games.skyjo.fast",
