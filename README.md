@@ -46,8 +46,9 @@ It plays itself on the fast simulator and measures itself against hand-written b
 (`runs/skyjo/first/log.jsonl`). Ctrl-C, or a file named `STOP` in the run folder, saves and stops;
 the same command resumes.
 
-The best settings so far, about 40 minutes on 4 cores, win 71.5% of full games against the
-strongest hand-written bot:
+These settings win 71.5% of full games against the strongest hand-written bot after about 40
+minutes on 4 cores. Resuming for 50 more minutes with `--anneal 1.5e8` gave the agent in the web
+app: 73.7%, and 53.4% against the 40-minute one.
 
 ```sh
 .venv/bin/python -m table_peak.training.skyjo_ppo --run runs/skyjo/col --hours 0.7 \
