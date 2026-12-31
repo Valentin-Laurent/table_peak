@@ -55,7 +55,9 @@ ignore_missing_imports = true
 # numba infers types at compile time; annotating kernels on raw arrays would add nothing.
 [[tool.mypy.overrides]]
 module = [
+    "table_peak.agents.quoridor_search",
     "table_peak.games.quoridor.fast",
+    "table_peak.games.quoridor.solver",
     "table_peak.games.skyjo.fast",
     "table_peak.agents.skyjo_bots",
     "table_peak.training.skyjo_env",
