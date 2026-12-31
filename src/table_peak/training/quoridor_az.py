@@ -2,7 +2,9 @@
 
     python -m table_peak.training.quoridor_az --run runs/quoridor/5x5 --size 5 --walls 3 --hours 1
 
-Starting it again with the same --run resumes from the last checkpoint. On 5x5 progress is
+Stops cleanly after the current iteration on Ctrl-C, on SIGTERM, or when a file named STOP appears
+in the run folder. Starting it again with the same --run resumes from the last checkpoint; --hours
+counts training time over all starts. On 5x5 progress is
 measured against perfect play (see ``quoridor_exam``).
 """
 
@@ -11,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import time
 from collections import deque
 from pathlib import Path
@@ -130,7 +133,14 @@ class Games:
         return samples, results
 
 
+def pick_device() -> str:
+    if torch.cuda.is_available():
+        return "cuda"
+    return "mps" if torch.backends.mps.is_available() else "cpu"
+
+
 def train(args: argparse.Namespace) -> None:
+    os.nice(10)  # leave the machine responsive for whoever uses it
     folder = Path(args.run)
     folder.mkdir(parents=True, exist_ok=True)
     device = args.device
@@ -161,6 +171,7 @@ def train(args: argparse.Namespace) -> None:
         step, iteration = saved["step"], saved["iteration"]
         positions, elapsed = saved["positions"], saved["elapsed"]
 
+    teacher = load(args.teacher, device) if args.teacher else None
     solution = solve(args.size, args.walls) if args.size <= 5 and args.walls <= 3 else None
     exam = make_exam(solution, 2000) if solution else None
     if exam:
@@ -171,16 +182,24 @@ def train(args: argparse.Namespace) -> None:
     mirror = qs.mirror_actions(args.size)
     budget = args.hours * 3600
     begin = time.time() - elapsed
+    stop = folder / "STOP"
+    stop.unlink(missing_ok=True)
+    asked_to_stop: list[int] = []
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda number, _: asked_to_stop.append(number))
     while True:
         elapsed = time.time() - begin
         progress = elapsed / budget
-        if progress >= 1:
+        if progress >= 1 or asked_to_stop or stop.exists():
             break
         iteration += 1
-        run = qs.cached(evaluator(average, device))
+        # A new network can first learn from the games of an older one, of any width.
+        guide = teacher if teacher and iteration <= args.teacher_iterations else average
+        run = qs.cached(evaluator(guide, device))
         results: list[int] = []
         fresh = 0
-        while fresh < args.fresh:
+        # The replay buffer is not saved, so refill part of it after a restart.
+        while fresh < args.fresh or len(replay) < args.warm_up:
             samples, ended = games.advance(run)
             replay.extend(samples)
             results += ended
@@ -192,7 +211,7 @@ def train(args: argparse.Namespace) -> None:
             group["lr"] = lr
         net.train()
         losses = np.zeros(2)
-        steps = max(1, fresh * args.reuse // args.batch)
+        steps = max(1, min(fresh, args.fresh) * args.reuse // args.batch)
         for _ in range(steps):
             picked = [replay[i] for i in rng.integers(0, len(replay), args.batch)]
             planes = np.stack([p[0] for p in picked]).astype(np.float32)
@@ -249,6 +268,9 @@ def train(args: argparse.Namespace) -> None:
         }  # fmt: skip
         torch.save(state, folder / "tmp.pt")
         os.replace(folder / "tmp.pt", last)
+        if iteration % args.keep_every == 0:
+            light = {"config": net.config, "average": average.state_dict()}
+            torch.save(light, folder / f"iteration_{iteration:05d}.pt")
 
 
 def load(path: str | Path, device: str = "cpu") -> QuoridorNet:
@@ -262,8 +284,10 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--run", required=True)
     p.add_argument("--init", default="", help="checkpoint to start from, of any board size")
+    p.add_argument("--teacher", default="", help="checkpoint that plays the first games")
+    p.add_argument("--teacher-iterations", type=int, default=40)
     p.add_argument("--hours", type=float, default=1.0)
-    p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    p.add_argument("--device", default=pick_device())
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--size", type=int, default=5)
     p.add_argument("--walls", type=int, default=3)
@@ -277,6 +301,8 @@ def main() -> None:
     )
     p.add_argument("--random-plies", type=int, default=6)
     p.add_argument("--fresh", type=int, default=10000, help="new positions per iteration")
+    p.add_argument("--warm-up", type=int, default=50_000, help="positions before training starts")
+    p.add_argument("--keep-every", type=int, default=50, help="iterations between kept copies")
     p.add_argument("--reuse", type=int, default=6, help="times each position is trained on")
     p.add_argument("--buffer", type=int, default=300_000)
     p.add_argument("--batch", type=int, default=512)
