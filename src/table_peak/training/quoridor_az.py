@@ -181,14 +181,15 @@ def train(args: argparse.Namespace) -> None:
     replay: deque[tuple[Any, ...]] = deque(maxlen=args.buffer)
     mirror = qs.mirror_actions(args.size)
     budget = args.hours * 3600
-    begin = time.time() - elapsed
+    # Unlike time.time(), this clock pauses while the computer sleeps.
+    begin = time.monotonic() - elapsed
     stop = folder / "STOP"
     stop.unlink(missing_ok=True)
     asked_to_stop: list[int] = []
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda number, _: asked_to_stop.append(number))
     while True:
-        elapsed = time.time() - begin
+        elapsed = time.monotonic() - begin
         progress = elapsed / budget
         if progress >= 1 or asked_to_stop or stop.exists():
             break
@@ -244,7 +245,7 @@ def train(args: argparse.Namespace) -> None:
 
         row: dict[str, float] = {
             "iteration": iteration,
-            "minutes": round((time.time() - begin) / 60, 2),
+            "minutes": round((time.monotonic() - begin) / 60, 2),
             "positions": positions,
             "policy_loss": round(losses[0] / steps, 4),
             "value_loss": round(losses[1] / steps, 4),
@@ -264,7 +265,7 @@ def train(args: argparse.Namespace) -> None:
         state = {
             "config": net.config, "net": net.state_dict(), "average": average.state_dict(),
             "opt": opt.state_dict(), "step": step, "iteration": iteration,
-            "positions": positions, "elapsed": time.time() - begin,
+            "positions": positions, "elapsed": time.monotonic() - begin,
         }  # fmt: skip
         torch.save(state, folder / "tmp.pt")
         os.replace(folder / "tmp.pt", last)
