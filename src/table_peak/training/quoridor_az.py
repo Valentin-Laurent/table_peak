@@ -16,6 +16,7 @@ import os
 import signal
 import time
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -191,7 +192,8 @@ def train(args: argparse.Namespace) -> None:
     while True:
         elapsed = time.monotonic() - begin
         progress = elapsed / budget
-        if progress >= 1 or asked_to_stop or stop.exists():
+        late = args.until is not None and datetime.now() >= args.until
+        if progress >= 1 or late or asked_to_stop or stop.exists():
             break
         iteration += 1
         # A new network can first learn from the games of an older one, of any width.
@@ -288,6 +290,7 @@ def main() -> None:
     p.add_argument("--teacher", default="", help="checkpoint that plays the first games")
     p.add_argument("--teacher-iterations", type=int, default=40)
     p.add_argument("--hours", type=float, default=1.0)
+    p.add_argument("--until", type=datetime.fromisoformat, help="local date and time to stop at")
     p.add_argument("--device", default=pick_device())
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--size", type=int, default=5)

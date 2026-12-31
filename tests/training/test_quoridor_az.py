@@ -51,3 +51,8 @@ def test_trains_resumes_and_learns_from_a_teacher(
     logits, values = net(torch.zeros(3, 8, 5, 5))
     assert logits.shape == (3, 57)
     assert values.shape == (3,)
+
+
+def test_stops_at_the_given_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _run(monkeypatch, "--run", str(tmp_path), "--hours", "1", "--until", "2020-01-01T20:00")
+    assert not (tmp_path / "log.jsonl").exists()
