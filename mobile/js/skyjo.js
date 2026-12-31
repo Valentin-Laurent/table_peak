@@ -1,0 +1,147 @@
+// Skyjo rules for two players: a port of src/table_peak/games/skyjo/fast.py, which is itself
+// checked against the reference engine. tests/skyjo.test.mjs replays its games here.
+//
+// Moves: 0 draws from the deck; 1 + slot puts the card in play in a slot (the discard, or the
+// card just drawn); 13 + slot throws the drawn card away and flips a slot.
+
+export const SLOTS = 12;
+export const PLACE = 1;
+export const FLIP = 13;
+export const TARGET = 100;
+export const HIDDEN = 0, UP = 1, GONE = 2;
+export const SETUP = "setup", TURN = "turn", DRAWN = "drawn", OVER = "over";
+
+export function shuffle(cards) {
+  for (let i = cards.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [cards[i], cards[j]] = [cards[j], cards[i]];
+  }
+  return cards;
+}
+
+function fullDeck() {
+  const deck = [];
+  for (let v = -2; v <= 12; v++) {
+    const copies = v === -2 ? 5 : v === 0 ? 15 : 10;
+    for (let i = 0; i < copies; i++) deck.push(v);
+  }
+  return deck;
+}
+
+/** Deals a round. `starter` is null in the first one: the highest reveal decides. */
+export function deal(totals = [0, 0], starter = null) {
+  const deck = shuffle(fullDeck());
+  const val = [0, 1].map(() => deck.splice(-SLOTS));
+  return {
+    val,
+    status: [0, 1].map(() => Array(SLOTS).fill(HIDDEN)),
+    deck,
+    pile: [deck.pop()],
+    totals: [...totals],
+    scores: null,
+    current: starter ?? 0,
+    starter,
+    phase: SETUP,
+    card: null,
+    ender: -1,
+    turns: 0,
+  };
+}
+
+/** Both players reveal two cards, then the round begins. */
+export function reveal(s, mine, theirs) {
+  const sums = [mine, theirs].map((slots, p) => {
+    for (const i of slots) s.status[p][i] = UP;
+    return slots.reduce((sum, i) => sum + s.val[p][i], 0);
+  });
+  if (s.starter === null) {
+    while (sums[0] === sums[1]) {
+      for (const p of [0, 1]) {
+        sums[p] = draw(s);
+        s.pile.push(sums[p]);
+      }
+    }
+    s.current = sums[0] > sums[1] ? 0 : 1;
+  }
+  s.phase = TURN;
+}
+
+function draw(s) {
+  if (s.deck.length === 0) {
+    const top = s.pile.pop();
+    s.deck = shuffle(s.pile);
+    s.pile = [top];
+  }
+  return s.deck.pop();
+}
+
+export function isLegal(s, move) {
+  const status = s.status[s.current];
+  if (move === 0) return s.phase === TURN;
+  if (s.phase !== TURN && s.phase !== DRAWN) return false;
+  if (move < FLIP) return status[move - PLACE] !== GONE;
+  return s.phase === DRAWN && status[move - FLIP] === HIDDEN;
+}
+
+/** Plays a legal move in place. Returns the columns it cleared. */
+export function play(s, move) {
+  const p = s.current;
+  if (move === 0) {
+    s.card = draw(s);
+    s.phase = DRAWN;
+    return [];
+  }
+  if (move >= FLIP) {
+    s.pile.push(s.card);
+    s.status[p][move - FLIP] = UP;
+  } else {
+    const slot = move - PLACE;
+    const card = s.phase === TURN ? s.pile.pop() : s.card;
+    s.pile.push(s.val[p][slot]);
+    s.val[p][slot] = card;
+    s.status[p][slot] = UP;
+  }
+  const cleared = clearColumns(s, p, true);
+  s.card = null;
+  s.turns++;
+  if (s.ender < 0 && !s.status[p].includes(HIDDEN)) s.ender = p;
+  s.current = 1 - p;
+  s.phase = TURN;
+  if (s.ender === s.current) finish(s);
+  return cleared;
+}
+
+function clearColumns(s, p, toPile) {
+  const cleared = [];
+  for (let c = 0; c < 4; c++) {
+    const slots = [c, c + 4, c + 8];
+    const first = s.val[p][c];
+    if (!slots.every((i) => s.status[p][i] === UP && s.val[p][i] === first)) continue;
+    cleared.push(c);
+    for (const i of slots) {
+      s.status[p][i] = GONE;
+      if (toPile) s.pile.push(first);
+    }
+  }
+  return cleared;
+}
+
+/** The face-up cards' sum. */
+export function shown(s, p) {
+  return s.val[p].reduce((sum, v, i) => sum + (s.status[p][i] === UP ? v : 0), 0);
+}
+
+function finish(s) {
+  for (const p of [0, 1]) {
+    s.status[p] = s.status[p].map((k) => (k === HIDDEN ? UP : k));
+    clearColumns(s, p, false);
+  }
+  s.scores = [shown(s, 0), shown(s, 1)];
+  const mine = s.scores[s.ender];
+  s.doubled = s.scores[1 - s.ender] <= mine && mine > 0;
+  if (s.scores[1 - s.ender] <= mine) s.scores[s.ender] = Math.max(2 * mine, 0);
+  s.totals = s.totals.map((t, p) => t + s.scores[p]);
+  s.phase = OVER;
+}
+
+export const gameOver = (s) => s.phase === OVER && Math.max(...s.totals) >= TARGET;
