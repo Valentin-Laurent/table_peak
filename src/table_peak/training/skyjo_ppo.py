@@ -23,7 +23,16 @@ from torch import nn
 
 from table_peak.agents.skyjo_bots import GREEDY, HEURISTIC, rate
 from table_peak.agents.skyjo_lookahead import Lookahead
-from table_peak.games.skyjo.fast import CURRENT, NUM_ACTIONS, NUM_VALUES, SLOTS, TOTAL, new_games
+from table_peak.games.skyjo.fast import (
+    CURRENT,
+    NUM_ACTIONS,
+    NUM_VALUES,
+    PHASE,
+    ROUND_OVER,
+    SLOTS,
+    TOTAL,
+    new_games,
+)
 from table_peak.training import skyjo_env as env
 
 REWARD_SCALE = 6.0  # win-chance changes are small; this brings returns near unit size
@@ -172,6 +181,43 @@ def match(
     mine = states[np.arange(n), TOTAL + seats]
     other = states[np.arange(n), TOTAL + 1 - seats]
     points = np.where(mine < other, 1.0, np.where(mine == other, 0.5, 0.0))
+    return points.reshape(-1, 2).mean(1)
+
+
+@torch.no_grad()
+def head_to_head(
+    a: SkyjoNet | ColumnNet | Lookahead,
+    b: SkyjoNet | ColumnNet | Lookahead,
+    pairs: int,
+    seed: int = 2_000_000_000,
+) -> np.ndarray:
+    """Whole games between two agents, each deal played from both seats. Points of a, per pair."""
+    n = 2 * pairs
+    states, rngs = new_games(seed + np.arange(n) // 2)
+    seats = np.arange(n) % 2
+    live = np.ones(n, dtype=np.bool_)
+    while True:
+        env.deal_next(states, rngs, live)
+        if not live.any():
+            break
+        for agent, mine in ((a, True), (b, False)):
+            rows = np.flatnonzero(live & (states[:, PHASE] != ROUND_OVER))
+            rows = rows[(states[rows, CURRENT] == seats[rows]) == mine]
+            if len(rows) == 0:
+                continue
+            obs = np.zeros((len(rows), env.OBS_SIZE), dtype=np.float32)
+            masks = np.zeros((len(rows), NUM_ACTIONS), dtype=np.bool_)
+            orders = np.zeros((len(rows), SLOTS), dtype=np.int64)
+            env.encode_batch(states[rows], obs, masks, orders)
+            if isinstance(agent, Lookahead):
+                actions = agent.actions(states[rows], rngs[rows])
+            else:
+                actions = (
+                    agent(torch.from_numpy(obs), torch.from_numpy(masks))[0].argmax(-1).numpy()
+                )
+            env.act(states, rngs, rows, actions, orders)
+    totals = states[np.arange(n)[:, None], TOTAL + np.stack([seats, 1 - seats], 1)]
+    points = np.where(totals[:, 0] == totals[:, 1], 0.5, totals[:, 0] < totals[:, 1])
     return points.reshape(-1, 2).mean(1)
 
 

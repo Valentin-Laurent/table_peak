@@ -9,7 +9,7 @@ import torch
 from table_peak.agents.skyjo_bots import RANDOM
 from table_peak.games.skyjo.fast import new_games
 from table_peak.training import skyjo_env as env
-from table_peak.training.skyjo_ppo import ColumnNet, SkyjoNet, Trainer, match
+from table_peak.training.skyjo_ppo import ColumnNet, SkyjoNet, Trainer, head_to_head, match
 
 
 def _args(run: Path) -> argparse.Namespace:
@@ -77,3 +77,8 @@ def test_column_net_treats_columns_alike() -> None:
     for start in (1, 13):
         x = a[:, start : start + 12].reshape(8, 4, 3)[:, order]
         assert torch.allclose(x, b[:, start : start + 12].reshape(8, 4, 3), atol=1e-5)
+
+
+def test_head_to_head_is_even_for_equal_agents() -> None:
+    net = SkyjoNet(16, 1)
+    assert (head_to_head(net, net, 20) == 0.5).all()
