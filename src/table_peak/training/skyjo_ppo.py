@@ -21,6 +21,7 @@ import torch
 from torch import nn
 
 from table_peak.agents.skyjo_bots import GREEDY, HEURISTIC, rate
+from table_peak.agents.skyjo_lookahead import Lookahead
 from table_peak.games.skyjo.fast import CURRENT, NUM_ACTIONS, SLOTS, TOTAL, new_games
 from table_peak.training import skyjo_env as env
 
@@ -49,6 +50,14 @@ class SkyjoNet(nn.Module):
         return self.policy(h).masked_fill(~mask, -1e9), self.value(h).squeeze(-1)
 
 
+def load(path: str | Path, device: str = "cpu") -> tuple[SkyjoNet, np.ndarray]:
+    """The network of a checkpoint and its win table."""
+    saved = torch.load(path, map_location=device, weights_only=False)
+    net = SkyjoNet(**saved["config"]).to(device)
+    net.load_state_dict(saved["net"])
+    return net, saved["table"]
+
+
 def pick_device() -> str:
     if torch.cuda.is_available():
         return "cuda"
@@ -56,7 +65,13 @@ def pick_device() -> str:
 
 
 @torch.no_grad()
-def match(net: SkyjoNet, bot: np.ndarray, pairs: int, seed: int = 1_000_000_000) -> np.ndarray:
+def match(
+    net: SkyjoNet,
+    bot: np.ndarray,
+    pairs: int,
+    seed: int = 1_000_000_000,
+    lookahead: Lookahead | None = None,
+) -> np.ndarray:
     """Whole games against a bot, each deal played from both seats. Net's points, per pair."""
     device = next(net.parameters()).device
     n = 2 * pairs
@@ -72,8 +87,12 @@ def match(net: SkyjoNet, bot: np.ndarray, pairs: int, seed: int = 1_000_000_000)
         masks = np.zeros((len(rows), NUM_ACTIONS), dtype=np.bool_)
         orders = np.zeros((len(rows), SLOTS), dtype=np.int64)
         env.encode_batch(states[rows], obs, masks, orders)
-        logits, _ = net(torch.from_numpy(obs).to(device), torch.from_numpy(masks).to(device))
-        env.act(states, rngs, rows, logits.argmax(-1).cpu().numpy(), orders)
+        if lookahead is not None:
+            actions = lookahead.actions(states[rows], rngs[rows])
+        else:
+            logits, _ = net(torch.from_numpy(obs).to(device), torch.from_numpy(masks).to(device))
+            actions = logits.argmax(-1).cpu().numpy()
+        env.act(states, rngs, rows, actions, orders)
     mine = states[np.arange(n), TOTAL + seats]
     other = states[np.arange(n), TOTAL + 1 - seats]
     points = np.where(mine < other, 1.0, np.where(mine == other, 0.5, 0.0))
