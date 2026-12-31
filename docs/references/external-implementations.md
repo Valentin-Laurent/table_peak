@@ -31,3 +31,19 @@ Curated record of third-party implementations we evaluated for reuse in `table_p
 ### Reference value retained
 
 Even without code reuse, the repo is useful as a reference for: deck composition, a workable two-phase action shape, RL feasibility with PPO on this game, and confirmation that mid-thousands of training steps are needed for reasonable play. Worth revisiting if and when we implement our own Skyjo engine.
+
+## Quoridor — bartolomeo3000/SigmaQuoridor
+
+- **Repo:** https://github.com/bartolomeo3000/SigmaQuoridor
+- **What it is:** AlphaZero-style agent for 9x9 (C++ search, PyTorch training, 128x10 residual network), MIT licence. 9x9 weights are in the repo as ONNX (`docs/models_9x9/`).
+- **Looked at:** 2026-12-31 (read only, not built or run)
+- **Decision:** Opponent to beat, and the main reference for training settings. Not vendored.
+- **Reported by its author:** 35.7 h on one RTX 5070 Ti; beats gorisanson/quoridor-ai with no search. No measurement against strong humans.
+- **Differences to handle:** 136 actions (pawn directions, not destinations); 200 plies is a draw.
+
+## Quoridor — sfitzgerald-x1/quoridor-zero
+
+- **Repo:** https://github.com/sfitzgerald-x1/quoridor-zero (weights on Hugging Face)
+- **What it is:** Second AlphaZero-style 9x9 agent (Rust engine, Gumbel search, 15x128 network). Non-commercial licences for code and weights.
+- **Looked at:** 2026-12-31 (read only)
+- **Decision:** Second opponent, later. Do not copy code. Its `docs/research/` is a valuable record of what failed: with Gumbel search, visit counts are a poor policy target; symmetry augmentation and a lower learning rate broke a long plateau.
