@@ -36,7 +36,8 @@ Even without code reuse, the repo is useful as a reference for: deck composition
 
 - **Repo:** https://github.com/bartolomeo3000/SigmaQuoridor
 - **What it is:** AlphaZero-style agent for 9x9 (C++ search, PyTorch training, 128x10 residual network), MIT licence. 9x9 weights are in the repo as ONNX (`docs/models_9x9/`).
-- **Looked at:** 2026-12-31 (read only, not built or run)
+- **Looked at:** 2026-12-31. Its code was read, not built or run; its network plays inside our search (`agents/quoridor_sigma.py`).
+- **Our first 9x9 agent against it:** 13% over 100 games, 32 searches per move each.
 - **Decision:** Opponent to beat, and the main reference for training settings. Not vendored.
 - **Reported by its author:** 35.7 h on one RTX 5070 Ti; beats gorisanson/quoridor-ai with no search. No measurement against strong humans.
 - **Differences to handle:** 136 actions (pawn directions, not destinations); 200 plies is a draw.
