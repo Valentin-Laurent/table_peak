@@ -45,6 +45,18 @@ It plays itself on the fast simulator and measures itself against hand-written b
 (`runs/skyjo/first/log.jsonl`). Ctrl-C, or a file named `STOP` in the run folder, saves and stops;
 the same command resumes.
 
+The best settings so far, about 40 minutes on 4 cores, win 71.5% of full games against the
+strongest hand-written bot:
+
+```sh
+.venv/bin/python -m table_peak.training.skyjo_ppo --run runs/skyjo/col --hours 0.7 \
+  --width 256 --depth 2 --lr 1e-3 --anneal 7e7
+```
+
+`skyjo_critic` then trains a sharper judge of positions for a finished agent, which
+`agents/skyjo_lookahead.py` uses to search one turn ahead exactly (about 2 more points).
+`skyjo_distill` teaches an agent its own lookahead's choices.
+
 ## Development
 
 Tooling: `pdm`, `ruff`, `mypy --strict`, `pytest`, `pre-commit` — config in
