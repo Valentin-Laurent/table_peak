@@ -71,7 +71,7 @@ def evaluator(net: QuoridorNet, device: str) -> qs.Evaluator:
 
 
 def net_player(net: QuoridorNet, device: str, sims: int, max_plies: int) -> Player:
-    run = evaluator(net, device)
+    run = qs.cached(evaluator(net, device))
 
     def play(states: np.ndarray) -> np.ndarray:
         moves, _, _ = qs.search(states, run, sims, max_plies)
@@ -120,8 +120,10 @@ class Games:
             winner = int(s[fast.WINNER])
             if winner >= 0 or s[fast.PLY] >= self.args.max_plies:
                 results.append(winner)
+                if winner < 0:
+                    winner = int(fast.leader(s))
                 for seen, target, player in self.history[g]:
-                    z = 0.0 if winner < 0 else 1.0 if winner == player else -1.0
+                    z = 1.0 if winner == player else -1.0
                     samples.append((seen, target, z))
                 self.history[g] = []
                 self.states[g] = self._opening()
@@ -139,6 +141,13 @@ def train(args: argparse.Namespace) -> None:
     # Self-play and evaluation use a running average of the weights, which is steadier.
     average = QuoridorNet(args.size, args.walls, args.width, args.blocks)
     average = average.to(device, memory_format=torch.channels_last)  # type: ignore[call-overload]
+    if args.init:
+        # Convolutions do not depend on the board size; the output layers start afresh.
+        old = torch.load(args.init, map_location=device, weights_only=True)["average"]
+        fresh_weights = net.state_dict()
+        fits = {k: v for k, v in old.items() if v.shape == fresh_weights[k].shape}
+        net.load_state_dict({**fresh_weights, **fits})
+        print(f"kept {len(fits)} of {len(old)} tensors from {args.init}", flush=True)
     average.load_state_dict(net.state_dict())
     opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=1e-4)
     step = iteration = positions = 0
@@ -168,7 +177,7 @@ def train(args: argparse.Namespace) -> None:
         if progress >= 1:
             break
         iteration += 1
-        run = evaluator(average, device)
+        run = qs.cached(evaluator(average, device))
         results: list[int] = []
         fresh = 0
         while fresh < args.fresh:
@@ -222,7 +231,7 @@ def train(args: argparse.Namespace) -> None:
             "value_loss": round(losses[1] / steps, 4),
             "plies": round(fresh / max(1, len(results)), 1),
             "first_wins": round(float(np.mean(np.array(results) == 0)), 3),
-            "draws": round(float(np.mean(np.array(results) < 0)), 3),
+            "cut_short": round(float(np.mean(np.array(results) < 0)), 3),
         }
         if exam and solution and iteration % args.eval_every == 0:
             for sims in (0, args.sims):
@@ -252,6 +261,7 @@ def load(path: str | Path, device: str = "cpu") -> QuoridorNet:
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--run", required=True)
+    p.add_argument("--init", default="", help="checkpoint to start from, of any board size")
     p.add_argument("--hours", type=float, default=1.0)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--seed", type=int, default=0)
@@ -262,7 +272,9 @@ def main() -> None:
     p.add_argument("--games", type=int, default=512)
     p.add_argument("--sims", type=int, default=32)
     p.add_argument("--considered", type=int, default=16)
-    p.add_argument("--max-plies", type=int, default=100, help="longer games are draws")
+    p.add_argument(
+        "--max-plies", type=int, default=100, help="longer games go to the player nearer the goal"
+    )
     p.add_argument("--random-plies", type=int, default=6)
     p.add_argument("--fresh", type=int, default=10000, help="new positions per iteration")
     p.add_argument("--reuse", type=int, default=6, help="times each position is trained on")
