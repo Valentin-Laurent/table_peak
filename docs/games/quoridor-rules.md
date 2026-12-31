@@ -133,7 +133,7 @@ A player wins immediately when **at the end of their turn** their pawn occupies 
 
 The win is checked after the pawn move resolves. A wall placement cannot directly produce a win.
 
-The game cannot end in a draw under legal play: the path condition guarantees both players always have a route to goal, and pawn movement is unrestricted by supply, so the game always terminates. `[CHOSEN]` No draw rule exists; chose to make this explicit.
+No rule defines a draw, but a game need not end: once both players only shuffle their pawns it can go on forever. The engine follows the rulebook and never stops a game. `[CHOSEN]` Training and matches need their own cap; other strong agents count 200 plies as a draw.
 
 ---
 
