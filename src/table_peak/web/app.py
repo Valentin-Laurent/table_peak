@@ -18,7 +18,14 @@ from table_peak.web.agents import AGENT_REGISTRY
 from table_peak.web.renderers import RENDERERS
 from table_peak.web.renderers import skyjo as skyjo_renderer
 from table_peak.web.sessions import GameSession, InMemorySessionStore, advance_bots
-from table_peak.web.skyjo_play import advance_bot_setup, advance_one_bot_turn, new_skyjo_session
+from table_peak.web.skyjo_play import (
+    advance_bot_setup,
+    advance_one_bot_turn,
+    is_game_over,
+    new_skyjo_session,
+    start_next_round,
+    totals_now,
+)
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
@@ -60,6 +67,8 @@ def _render(
             reveal_first=reveal_first,
             threshold=threshold,
             last_event=session.last_event,
+            totals=totals_now(session),
+            game_over=is_game_over(session),
         )
     render_fn = RENDERERS.get(session.game)
     if render_fn is None:
@@ -79,11 +88,16 @@ def create_game(
     x_agent: Annotated[str, Form()] = "Human",
     o_agent: Annotated[str, Form()] = "Random",
     num_players: Annotated[int, Form()] = 2,
+    bots: Annotated[str, Form()] = "Random",
 ) -> RedirectResponse:
     if game == "skyjo":
         if not 2 <= num_players <= 8:
             raise HTTPException(status_code=400, detail="num_players must be in [2, 8]")
-        session = new_skyjo_session(num_players=num_players, seed=secrets.randbelow(2**31))
+        if bots not in ("Random", "Trained") or (bots == "Trained" and num_players != 2):
+            raise HTTPException(status_code=400, detail="The trained agent needs 2 players")
+        session = new_skyjo_session(
+            num_players=num_players, seed=secrets.randbelow(2**31), trained=bots == "Trained"
+        )
     elif game == "tic_tac_toe":
         agents: dict[PlayerId, Agent | None] = {
             0: _build_agent(x_agent),
@@ -169,6 +183,26 @@ def next_turn(
     if session.agents[session.state.current_player] is None:
         raise HTTPException(status_code=409, detail="It is your turn")
     advance_one_bot_turn(session)
+    store.save(game_id, session)
+    view = _render(session, game_id)
+    return templates.TemplateResponse(request, view.partial, {"view": view})
+
+
+@app.post("/games/{game_id}/round", response_class=HTMLResponse)
+def next_round(
+    game_id: str,
+    request: Request,
+    store: Annotated[InMemorySessionStore, Depends(get_store)],
+) -> HTMLResponse:
+    """Skyjo: deal the next round of a game to 100 points."""
+    session = store.get(game_id)
+    if session is None:
+        raise HTTPException(status_code=404)
+    if session.game != "skyjo" or not session.state.is_terminal:
+        raise HTTPException(status_code=409, detail="The round is not over")
+    if is_game_over(session):
+        raise HTTPException(status_code=409, detail="Game is over")
+    start_next_round(session, seed=secrets.randbelow(2**31))
     store.save(game_id, session)
     view = _render(session, game_id)
     return templates.TemplateResponse(request, view.partial, {"view": view})

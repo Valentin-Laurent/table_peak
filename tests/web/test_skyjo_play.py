@@ -16,7 +16,15 @@ from table_peak.games.skyjo import actions as sk
 from table_peak.web.app import app, get_store
 from table_peak.web.renderers.skyjo import render
 from table_peak.web.sessions import GameSession, InMemorySessionStore
-from table_peak.web.skyjo_play import HUMAN_SEAT, advance_bot_setup, new_skyjo_session
+from table_peak.web.skyjo_play import (
+    HUMAN_SEAT,
+    advance_bot_setup,
+    advance_one_bot_turn,
+    is_game_over,
+    new_skyjo_session,
+    start_next_round,
+    totals_now,
+)
 
 
 def test_new_session_starts_human_on_their_setup_reveal() -> None:
@@ -142,11 +150,12 @@ def test_full_round_playthrough_reaches_terminal_with_scores(client: TestClient)
 
     # Step through the round: click Next on bot turns, draw + place on human turns.
     # The round is finite, so this terminates. Cap iterations as a safety net.
+    # Random play can reach 100 points, and so end the whole game, in this single round.
     for _ in range(2000):
-        if "Round over" in html:
+        if "Round over" in html or "Game over" in html:
             break
         html = _step(client, game_id, html)
-    assert "Round over" in html
+    assert "Round over" in html or "Game over" in html
     # The score table is present (one row per player => at least two <td> score cells).
     assert html.count("</td>") >= 4
 
@@ -185,3 +194,62 @@ def test_board_route_renders_odds_panel_with_threshold() -> None:
             assert "P(new card = 3)" in r.text  # the equal-value / column-clear line
     finally:
         app.dependency_overrides.pop(get_store, None)
+
+
+def _finish_round(session: GameSession, seed: int) -> None:
+    """Play the human's seat at random until the round is over."""
+    pick = random.Random(seed)
+    while not session.state.is_terminal:
+        if session.agents[session.state.current_player] is None:
+            session.state = session.state.apply_action(pick.choice(session.state.legal_actions()))
+            advance_bot_setup(session)
+        else:
+            advance_one_bot_turn(session)
+
+
+def test_game_against_the_trained_agent_runs_to_100_points() -> None:
+    session = new_skyjo_session(num_players=2, seed=5, trained=True)
+    totals = {0: 0, 1: 0}
+    for n in range(100):
+        with pytest.raises(ValueError):
+            start_next_round(session, seed=0)  # not while a round is running
+        _finish_round(session, seed=n)
+        inner: Any = session.state.inner  # type: ignore[attr-defined]
+        totals = {p: totals[p] + inner.round_scores()[p] for p in totals}
+        assert totals_now(session) == totals
+        if is_game_over(session):
+            break
+        ender = inner._round_ender
+        start_next_round(session, seed=n)
+        assert session.totals == totals
+        pair = sk.encode_reveal_initial(0, 1)
+        session.state = session.state.apply_action(pair)
+        advance_bot_setup(session)
+        assert session.state.current_player == ender
+    assert max(totals.values()) >= 100
+    assert totals[1] < totals[0]  # the trained agent beats random play
+    with pytest.raises(ValueError):
+        start_next_round(session, seed=0)
+
+
+def test_next_round_route_deals_again_and_shows_totals(client: TestClient) -> None:
+    r = client.post("/games", data={"game": "skyjo", "bots": "Trained"}, follow_redirects=False)
+    game_id = str(r.headers["location"]).rsplit("/", 1)[-1]
+    assert client.post(f"/games/{game_id}/round").status_code == 409
+    html = client.get(f"/games/{game_id}").text
+    for _ in range(2000):
+        if "Round over" in html or "Game over" in html:
+            break
+        html = _step(client, game_id, html)
+    if "Game over" in html:  # possible after one round: a doubled score can reach 100
+        assert client.post(f"/games/{game_id}/round").status_code == 409
+        return
+    assert "Deal the next round" in html
+    r = client.post(f"/games/{game_id}/round")
+    assert r.status_code == 200
+    assert "pick the first of two cards" in r.text
+
+
+def test_trained_agent_needs_two_players(client: TestClient) -> None:
+    r = client.post("/games", data={"game": "skyjo", "bots": "Trained", "num_players": "3"})
+    assert r.status_code == 400

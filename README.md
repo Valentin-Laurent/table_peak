@@ -32,8 +32,9 @@ make test                  # run the test suite
 
 Run `make help` for the full list of dev targets.
 
-Open <http://localhost:8000/> to play TicTacToe against a trained agent. The
-training entry point is `table_peak.training.loop.train`.
+Open <http://localhost:8000/> to play. "Skyjo against the trained agent" is a full game to 100
+points against the strongest agent so far. The TicTacToe training entry point is
+`table_peak.training.loop.train`.
 
 ### Train a Skyjo agent
 
@@ -56,6 +57,12 @@ strongest hand-written bot:
 `skyjo_critic` then trains a sharper judge of positions for a finished agent, which
 `agents/skyjo_lookahead.py` uses to search one turn ahead exactly (about 2 more points).
 `skyjo_distill` teaches an agent its own lookahead's choices.
+
+To put a trained agent in the web app, export its checkpoint:
+
+```sh
+.venv/bin/python -c "from table_peak.agents.skyjo_neural import export; export('runs/skyjo/col/last.pt')"
+```
 
 ## Development
 

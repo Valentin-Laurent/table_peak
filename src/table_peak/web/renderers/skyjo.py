@@ -43,6 +43,7 @@ class SkyjoCard:
 class SkyjoPanel:
     seat: int
     label: str
+    total: int  # points of the finished rounds
     is_you: bool
     is_current: bool
     num_columns: int
@@ -91,7 +92,8 @@ class SkyjoBoardView:
     drawn_css: str
     drawn_clickable: bool
     reveal_pending: bool  # setup: a first card is picked, awaiting the second
-    final_scores: tuple[tuple[str, int], ...]
+    final_scores: tuple[tuple[str, int, int], ...]  # name, this round, total; best first
+    game_over: bool
 
 
 def _css(value: int | None) -> str:
@@ -120,12 +122,17 @@ def _seat_label(seat: int, human_seat: int) -> str:
 
 
 def _panel(
-    pv: SkyjoPublicView, seat: int, human_seat: int, cards: tuple[SkyjoCard, ...]
+    pv: SkyjoPublicView,
+    seat: int,
+    human_seat: int,
+    cards: tuple[SkyjoCard, ...],
+    totals: dict[PlayerId, int],
 ) -> SkyjoPanel:
     p = pv.players[seat]
     return SkyjoPanel(
         seat=seat,
         label=_seat_label(seat, human_seat),
+        total=totals[seat],
         is_you=(seat == human_seat),
         is_current=(seat == pv.current_player),
         num_columns=p.num_columns,
@@ -180,10 +187,21 @@ def _human_cards(
     return tuple(cards)
 
 
-def _final_scores(pv: SkyjoPublicView, human_seat: int) -> tuple[tuple[str, int], ...]:
+def _final_scores(
+    pv: SkyjoPublicView, human_seat: int, totals: dict[PlayerId, int]
+) -> tuple[tuple[str, int, int], ...]:
     assert pv.scores is not None
-    ordered = sorted(pv.scores.items(), key=lambda kv: kv[1])
-    return tuple((_seat_label(seat, human_seat), score) for seat, score in ordered)
+    ordered = sorted(pv.scores.items(), key=lambda kv: (totals[kv[0]], kv[1]))
+    return tuple((_seat_label(seat, human_seat), score, totals[seat]) for seat, score in ordered)
+
+
+def _game_over_status(human_seat: int, totals: dict[PlayerId, int]) -> str:
+    yours, best = totals[human_seat], min(totals.values())
+    if yours > best:
+        return f"Game over — you lost with {yours} points against {best}."
+    if list(totals.values()).count(best) > 1:
+        return f"Game over — a tie at {best} points."
+    return f"Game over — you won with {yours} points."
 
 
 def _status(
@@ -252,10 +270,15 @@ def render(
     reveal_first: int | None = None,
     last_event: str | None = None,
     threshold: float | None = None,
+    totals: dict[PlayerId, int] | None = None,
+    game_over: bool = False,
 ) -> SkyjoBoardView:
+    """``totals`` are everyone's points, this round included once it is over."""
     assert isinstance(state, PyspielStateAdapter)
     human_seat = _human_seat(agents)
     pv = build_public_view(state.inner, viewer=human_seat)
+    if totals is None:
+        totals = pv.scores or dict.fromkeys(range(pv.num_players), 0)
     your_turn = (not pv.is_terminal) and pv.current_player == human_seat
     awaiting_bot = (not pv.is_terminal) and not your_turn
     # "armed" = place-mode: take-discard at the root, place-drawn in branch-b.
@@ -270,11 +293,10 @@ def render(
     ):
         reveal_first = None
 
-    you = _panel(
-        pv, human_seat, human_seat, _human_cards(pv, human_seat, your_turn, armed, reveal_first)
-    )
+    cards = _human_cards(pv, human_seat, your_turn, armed, reveal_first)
+    you = _panel(pv, human_seat, human_seat, cards, totals)
     opponents = tuple(
-        _panel(pv, seat, human_seat, _static_cards(pv, seat))
+        _panel(pv, seat, human_seat, _static_cards(pv, seat), totals)
         for seat in range(pv.num_players)
         if seat != human_seat
     )
@@ -294,7 +316,11 @@ def render(
         partial=PARTIAL,
         title=TITLE,
         game_id=game_id,
-        status=_status(pv, human_seat, your_turn, armed, reveal_first),
+        status=(
+            _game_over_status(human_seat, totals)
+            if game_over
+            else _status(pv, human_seat, your_turn, armed, reveal_first)
+        ),
         is_terminal=pv.is_terminal,
         is_my_turn=your_turn,
         awaiting_bot=awaiting_bot,
@@ -314,5 +340,6 @@ def render(
         drawn_css=_css(pv.drawn_card),
         drawn_clickable=in_branch_b and not armed,
         reveal_pending=reveal_first is not None,
-        final_scores=_final_scores(pv, human_seat) if pv.is_terminal else (),
+        final_scores=_final_scores(pv, human_seat, totals) if pv.is_terminal else (),
+        game_over=game_over,
     )
