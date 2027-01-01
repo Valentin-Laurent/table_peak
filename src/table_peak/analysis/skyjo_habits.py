@@ -327,6 +327,7 @@ def completes(net, rounds=60_000, seed=77):
     return {card: float(done[cards == card].mean()) for card in range(-2, 13)}
 
 
+@torch.no_grad()
 def starts_pairs(net, rounds=60_000, seed=77):
     """Share of first turns that take the discard when it matches one face-up card, by card."""
     states, _ = new_games(seed + np.arange(rounds))
