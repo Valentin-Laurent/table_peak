@@ -18,6 +18,7 @@ from table_peak.agents.skyjo_bots import bot_action
 from table_peak.games.skyjo.fast import (
     CARD,
     CURRENT,
+    DECK,
     DECK_LEFT,
     ENDER,
     FLIP,
@@ -38,7 +39,9 @@ from table_peak.games.skyjo.fast import (
     TOTAL,
     TURN,
     TURNS,
+    UP,
     VAL,
+    _next,
     game_over,
     next_round,
     start_game,
@@ -190,6 +193,61 @@ def step_batch(states, rngs, actions, orders, table, rewards, dones, results):
             start_game(s, 2, s[SETUP], rng)
         else:
             next_round(s, rng)
+
+
+@njit(cache=True)
+def _plant(s, rng):
+    """Give a random player part of a column of a random value, face up.
+
+    Either a pair, a pair with the third card on the pile, or one card with its match on the
+    pile.
+    """
+    value = np.int64(_next(rng) % np.uint64(NUM_VALUES)) + MIN_CARD
+    player = np.int64(_next(rng) % np.uint64(2))
+    column = np.int64(_next(rng) % np.uint64(4))
+    spare = np.int64(_next(rng) % np.uint64(3))  # the row that stays as it was dealt
+    top = PILE + s[PILE_SIZE] - 1
+    wanted = [VAL + player * SLOTS + column + 4 * r for r in range(3) if r != spare]
+    third = VAL + player * SLOTS + column + 4 * spare
+    if s[third] == value:
+        return
+    kind = _next(rng) % np.uint64(3)
+    if kind == 1:
+        wanted.append(top)
+    elif kind == 2:
+        wanted[1] = top
+    shown = 1 if kind == 2 else 2
+    taken = 0
+    for place in wanted:
+        if s[place] != value:
+            # Swap with a card nobody has seen: from the deck, so the cards stay a real deck.
+            at = -1
+            for k in range(s[DECK_LEFT]):
+                if s[DECK + k] == value:
+                    at = DECK + k
+                    break
+            if at < 0:
+                break
+            s[at], s[place] = s[place], s[at]
+        taken += 1
+    if taken >= 2:
+        for place in wanted[:shown]:
+            s[place - VAL + STATUS] = UP
+
+
+@njit(cache=True)
+def plant_pairs(states, rngs, fresh, planted, share):
+    """Turn a share of the freshly dealt rounds into positions with a pair on offer.
+
+    Self-play alone stops visiting pairs of high cards long before it learns to start and to
+    clear them, and then refuses to: it stays blind to what it never sees. ``planted`` marks
+    these rounds.
+    """
+    for i in range(len(states)):
+        if fresh[i]:
+            planted[i] = _next(rngs[i]) % np.uint64(1000) < np.uint64(round(1000 * share))
+            if planted[i]:
+                _plant(states[i], rngs[i])
 
 
 @njit(cache=True, parallel=True)

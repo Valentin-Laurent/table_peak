@@ -247,6 +247,7 @@ class Trainer:
             self.table = env.win_table(results)
         seeds = np.random.default_rng([args.seed, self.iteration]).integers(1 << 62, size=args.envs)
         self.states, self.rngs = new_games(seeds)
+        self.planted = np.zeros(args.envs, dtype=np.bool_)
 
     @property
     def checkpoint(self) -> Path:
@@ -299,7 +300,9 @@ class Trainer:
                 dones[t],
                 results,
             )
-            self.results.append(results[dones[t]].copy())
+            self.results.append(results[dones[t] & ~self.planted].copy())
+            if self.args.plant > 0:
+                env.plant_pairs(self.states, self.rngs, dones[t], self.planted, self.args.plant)
         last_obs, last_masks = np.zeros_like(obs[0]), np.zeros_like(masks[0])
         env.encode_batch(self.states, last_obs, last_masks, orders)
         players[length] = self.states[:, CURRENT]
@@ -419,6 +422,7 @@ def main() -> None:
     p.add_argument("--lam", type=float, default=0.95)
     p.add_argument("--entropy", type=float, default=0.03)
     p.add_argument("--entropy-end", type=float, default=0.002)
+    p.add_argument("--plant", type=float, default=0.25, help="rounds that start with a pair")
     p.add_argument("--anneal", type=float, default=2e9, help="decisions over which to anneal")
     p.add_argument("--eval-every", type=int, default=20)
     p.add_argument("--eval-pairs", type=int, default=1000)
