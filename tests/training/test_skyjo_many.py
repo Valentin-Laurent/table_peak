@@ -6,7 +6,15 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from table_peak.agents.skyjo_bots import GREEDY, HEURISTIC, POCKET, RANDOM, bot_action, table
+from table_peak.agents.skyjo_bots import (
+    GREEDY,
+    HEURISTIC,
+    POCKET,
+    POCKET_MANY,
+    RANDOM,
+    bot_action,
+    table,
+)
 from table_peak.analysis.skyjo_habits import _choose
 from table_peak.games.skyjo import fast
 from table_peak.training import skyjo_env as env
@@ -117,6 +125,11 @@ def test_matches_are_fair_at_every_table_size() -> None:
         assert table(GREEDY, RANDOM, 30, n).mean() > 0.8 * n
     net = many.ManyNet(16, 1, 8)
     assert np.allclose(many.table_match(net, net, 4, 10), 1)
+
+
+def test_larger_tables_need_other_numbers_in_the_rules() -> None:
+    assert table(POCKET_MANY, POCKET, 1500, 4).mean() > 1.2
+    assert table(POCKET, POCKET_MANY, 1500, 4).mean() < 0.9
 
 
 def test_training_runs_and_resumes(tmp_path: Path) -> None:

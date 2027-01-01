@@ -408,8 +408,9 @@ def table_match(net, field, players, deals, seed=1_000_000_000) -> np.ndarray:
                 env.act(states, rngs, who, logits.argmax(-1), orders)
     totals = states[:, TOTAL : TOTAL + players]
     best = totals == totals.min(1, keepdims=True)
-    points = (best / best.sum(1, keepdims=True))[np.arange(n), seats]
-    return points.reshape(-1, players).mean(1) * players
+    points: np.ndarray = (best / best.sum(1, keepdims=True))[np.arange(n), seats]
+    share: np.ndarray = points.reshape(-1, players).mean(1) * players
+    return share
 
 
 class ManyTrainer(Trainer):

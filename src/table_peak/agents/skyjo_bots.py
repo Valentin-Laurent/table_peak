@@ -12,7 +12,9 @@
                5. Otherwise discard the drawn card and turn up a face-down one.
                6. Turn up your last card only when 8 points ahead, counting 5 per face-down
                   card. Until then, put unwanted draws on your highest face-up card.
-               With more players, "ahead" means ahead of every one of them.
+``POCKET_MANY``  the same rules for three players or more, with two numbers changed: pair
+               cards of 8 or less (rule 2), and end the round when 4 points ahead of everyone
+               (rule 6). Waiting for more means that someone else ends it first.
 """
 
 from __future__ import annotations
@@ -74,6 +76,7 @@ HEURISTIC = np.array(
 # 3 selects these rules. Then: take the discard up to, keep a drawn card up to, replace face-up
 # cards from, pair equal cards up to, end the round when ahead by, complete columns (1 or 0).
 POCKET = np.array([3.0, 0, 3, 6, 4, 8, 1])
+POCKET_MANY = np.array([3.0, 0, 3, 6, 8, 4, 1])
 MAX_TURNS = 400  # per round, all players together; no sensible play gets near it
 
 
