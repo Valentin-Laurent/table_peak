@@ -82,6 +82,15 @@ To put a trained agent in the web app, export its checkpoint:
 .venv/bin/python -c "from table_peak.agents.skyjo_neural import export; export('runs/skyjo/col/last.pt')"
 ```
 
+For three to eight players, `skyjo_many` starts from a two-player agent and learns to watch the
+whole table. In 2 hours on 3 cores it wins 52% of games against three of the strongest hand-written
+bots, where a fair share is 25%. It is not in the web app yet.
+
+```sh
+.venv/bin/python -m table_peak.training.skyjo_many --run runs/skyjo/many \
+  --start runs/skyjo/col/last.pt --hours 2 --lr 7e-4 --anneal 1.3e8
+```
+
 ### See how the Skyjo agent wins
 
 ```sh
@@ -90,7 +99,8 @@ To put a trained agent in the web app, export its checkpoint:
 
 It records the agent's decisions in a player's terms, then plays it against copies of itself that
 may not use one habit, to see what each habit is worth. The `POCKET` bot in
-`agents/skyjo_bots.py` plays six rules a person can remember.
+`agents/skyjo_bots.py` plays six rules a person can remember, and `POCKET_MANY` adapts them to
+three players or more.
 
 ## Development
 
