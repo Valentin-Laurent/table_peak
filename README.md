@@ -67,7 +67,9 @@ Self-play can rule out a good move for good: that 74.5% agent never completed a 
 above, because it never saw one. `skyjo_distill` cures this in a few minutes. It shows the agent
 positions with pairs on offer, and corrects the moves that its own lookahead finds clearly wrong.
 Copy the result to a run folder as `last.pt` to train it further (`--plant` keeps showing a few
-such positions). Two rounds of this made the agent in the web app: 82.1%.
+such positions). Two rounds of this made an 82.1% agent. A third, with `--gifts`, let the network
+see which cards the opponent waits for. That is the agent in the web app: 83.4%, and 59.6% of games
+against the one before.
 
 ```sh
 .venv/bin/python -m table_peak.training.skyjo_distill --agent runs/skyjo/col/last.pt \

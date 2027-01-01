@@ -66,7 +66,15 @@ export function encode(s) {
     mask[FLIP + i] = !turn && kinds[i] === 1;
   }
   if (!mask.includes(true)) mask[PLACE] = true;
-  return { contents: grids.map((g) => g.contents), rest, mask, order, card: turn ? top : s.card };
+  // The cards (as kinds) that would complete one of the opponent's columns.
+  const wanted = new Set();
+  for (let c = 0; c < SLOTS; c += 3) {
+    const [x, y, z] = grids[1].kinds.slice(c, c + 3);
+    if (x === y && x >= 2 && z > 0 && z < x) wanted.add(x);
+    else if (y === z && y >= 2 && x > y) wanted.add(y);
+  }
+  const card = turn ? top : s.card;
+  return { contents: grids.map((g) => g.contents), rest, mask, order, card, kinds, wanted };
 }
 
 export class SkyjoAgent {
@@ -101,7 +109,7 @@ export class SkyjoAgent {
 
   /** The best move for the player whose turn it is, and the network's value for them. */
   think(s) {
-    const { contents, rest, mask, order, card } = encode(s);
+    const { contents, rest, mask, order, card, kinds, wanted } = encode(s);
     const input = new Float32Array(2 * TOKEN + REST);
     const mine = [];
     contents.forEach((four, who) =>
@@ -132,6 +140,12 @@ export class SkyjoAgent {
         logits[FLIP + 3 * c + r] = six[3 + r];
       }
     });
+    // Leaving a card that the opponent waits for has a learned price.
+    const price = this.linear("price", h), priceOf = this.t["price_of.weight"];
+    for (let i = 0; i < SLOTS; i++) {
+      if (wanted.has(kinds[i])) logits[PLACE + i] += price[0] + priceOf[2 * (kinds[i] - 2)];
+      if (wanted.has(card + 4)) logits[FLIP + i] += price[1] + priceOf[2 * (card + 2) + 1];
+    }
     let best = -1;
     for (let a = 0; a < 25; a++) if (mask[a] && (best < 0 || logits[a] > logits[best])) best = a;
     const base = best >= FLIP ? FLIP : PLACE;

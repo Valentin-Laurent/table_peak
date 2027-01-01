@@ -45,7 +45,7 @@ def fixture(name: str, data: Any) -> None:
 
 def export_skyjo() -> None:
     saved = torch.load(skyjo_neural.WEIGHTS, map_location="cpu", weights_only=True)
-    if saved["config"] != {"kind": "columns", "width": 256, "depth": 2, "token": 64}:
+    if saved["config"] != {"kind": "columns", "width": 256, "depth": 2, "token": 64, "gifts": True}:
         raise ValueError(f"js/skyjo-agent.js does not know this network: {saved['config']}")
     shapes = {k: list(v.shape) for k, v in saved["net"].items()}
     write("skyjo", {"tensors": shapes}, [v.float().numpy() for v in saved["net"].values()])

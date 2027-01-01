@@ -22,7 +22,7 @@ def test_teaching_changes_the_policy_and_keeps_the_value_and_progress(
     torch.save(saved, tmp_path / "agent.pt")
     monkeypatch.setattr(skyjo_distill, "match", lambda *a, **k: np.zeros(2))
     argv = ["x", "--agent", str(tmp_path / "agent.pt"), "--out", str(tmp_path / "taught.pt")]
-    argv += ["--plant", "0.5", "--keep", "0", "--blatant", "0.01", "--hours", "0.0015"]
+    argv += ["--plant", "0.5", "--keep", "0", "--blatant", "0.01", "--hours", "0.0015", "--gifts"]
     monkeypatch.setattr(sys, "argv", argv)
     skyjo_distill.main()
 

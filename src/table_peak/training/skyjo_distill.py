@@ -11,7 +11,6 @@ result can be trained further: copy it to a run folder as ``last.pt``.
 from __future__ import annotations
 
 import argparse
-import copy
 import os
 import time
 
@@ -22,7 +21,14 @@ from table_peak.agents.skyjo_bots import HEURISTIC, rate
 from table_peak.agents.skyjo_lookahead import Lookahead
 from table_peak.games.skyjo.fast import SLOTS, new_games
 from table_peak.training import skyjo_env as env
-from table_peak.training.skyjo_ppo import REWARD_SCALE, load, match, pick_device
+from table_peak.training.skyjo_ppo import (
+    REWARD_SCALE,
+    add_gifts,
+    build,
+    load,
+    match,
+    pick_device,
+)
 
 
 def distill(args: argparse.Namespace) -> None:
@@ -30,7 +36,11 @@ def distill(args: argparse.Namespace) -> None:
     teacher, table = load(args.agent, device)
     critic = load(args.critic, device)[0] if args.critic else teacher
     look = Lookahead(teacher, table, REWARD_SCALE, critic=critic, keep=args.keep)
-    net = copy.deepcopy(teacher)
+    saved = torch.load(args.agent, map_location="cpu", weights_only=False)
+    if args.gifts:
+        add_gifts(saved)
+    net = build(saved["config"]).to(device)
+    net.load_state_dict(saved["net"])
     opt = torch.optim.Adam(net.parameters(), lr=args.lr)
     states, rngs = new_games(np.random.default_rng(time.time_ns()).integers(1 << 62, size=512))
     n = len(states)
@@ -84,7 +94,6 @@ def distill(args: argparse.Namespace) -> None:
                 rate(match(net, HEURISTIC, 2000)),
                 flush=True,
             )
-    saved = torch.load(args.agent, map_location="cpu", weights_only=False)
     torch.save({**saved, "net": net.state_dict()}, args.out + ".partial")
     os.replace(args.out + ".partial", args.out)
     print("saved; vs heuristic", rate(match(net, HEURISTIC, 5000, seed=5_000_000_000)))
@@ -95,6 +104,7 @@ def main() -> None:
     p.add_argument("--agent", required=True)
     p.add_argument("--critic", default="", help="judge of positions; by default the agent's own")
     p.add_argument("--plant", type=float, default=0.0, help="rounds that start with a pair")
+    p.add_argument("--gifts", action="store_true", help="let the network see gifts: see ColumnNet")
     p.add_argument("--blatant", type=float, default=0.0, help="correct only mistakes this big")
     p.add_argument("--keep", type=float, default=0.02, help="skip moves less likely than this")
     p.add_argument("--out", required=True)
