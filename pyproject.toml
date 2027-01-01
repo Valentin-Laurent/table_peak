@@ -74,6 +74,7 @@ module = [
     "table_peak.training.skyjo_critic",
     "table_peak.training.skyjo_distill",
     "table_peak.training.skyjo_env",
+    "table_peak.training.skyjo_many",
     "table_peak.training.skyjo_ppo",
     "table_peak.training.skyjo_tune",
     "tests.games.quoridor.test_fast",
@@ -83,6 +84,7 @@ module = [
     "tests.training.test_skyjo_distill",
     "tests.training.test_skyjo_env",
     "tests.training.test_skyjo_lookahead",
+    "tests.training.test_skyjo_many",
     "tests.training.test_skyjo_ppo",
 ]
 disallow_untyped_defs = false

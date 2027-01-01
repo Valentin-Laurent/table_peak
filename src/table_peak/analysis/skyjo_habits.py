@@ -35,6 +35,7 @@ from table_peak.games.skyjo.fast import (
     PILE,
     PILE_SIZE,
     PLACE,
+    PLAYERS,
     ROUND_OVER,
     SLOTS,
     STATUS,
@@ -47,6 +48,7 @@ from table_peak.games.skyjo.fast import (
     unseen_counts,
 )
 from table_peak.training import skyjo_env as env
+from table_peak.training import skyjo_many as many
 
 NONE = -99  # "no such card"
 
@@ -61,16 +63,16 @@ LOOK = (
     "pairs",  # it makes a pair of equal cards in a column that can still be cleared
     "breaks",  # it replaces one card of such a pair
     "leaves",  # the card left on the pile; NONE if unknown
-    "gives",  # that card would complete a column for the opponent
+    "gives",  # that card would complete a column for the next player
     "closes",  # the player's last face-down card is turned up, ending the round
     "hidden",  # own face-down cards before the move
-    "their_hidden",
-    "lead",  # expected points the player is ahead by, before the move, times 10
-    "last",  # the opponent has ended the round: this is the final turn
+    "their_hidden",  # the fewest any opponent has
+    "lead",  # expected points ahead of the best opponent, before the move, times 10
+    "last",  # an opponent has ended the round: this is the final turn
     "fresh",  # the slot is in a column with no face-up card
     "open_pair",  # the player has a pair whose third card is missing
     "needed",  # the card in play completes one of the player's columns
-    "total_lead",  # points ahead in the game before this round
+    "total_lead",  # points ahead of the best opponent in the game, before this round
 )
 FIELD = {name: i for i, name in enumerate(LOOK)}
 
@@ -109,15 +111,14 @@ def _has_pair(s, player):
 @njit(cache=True)
 def _context(s, out):
     """The fields that do not depend on the move."""
-    p = s[CURRENT]
-    q = 1 - p
+    p, players = s[CURRENT], s[PLAYERS]
     counts = np.zeros(NUM_VALUES, dtype=np.int64)
     unseen_counts(s, counts)
     mean = 0.0
     for k in range(NUM_VALUES):
         mean += counts[k] * (k + MIN_CARD) / max(counts.sum(), 1)
-    cost, hidden = np.zeros(2), np.zeros(2)
-    for who in range(2):
+    cost, hidden = np.zeros(players), np.zeros(players)
+    for who in range(players):
         for i in range(SLOTS):
             at = who * SLOTS + i
             if s[STATUS + at] == HIDDEN:
@@ -125,16 +126,21 @@ def _context(s, out):
                 cost[who] += mean
             elif s[STATUS + at] == UP:
                 cost[who] += s[VAL + at]
+    rival, fewest, total = 1e9, SLOTS, 10_000
+    for q in range(players):
+        if q != p:
+            rival, fewest = min(rival, cost[q]), min(fewest, hidden[q])
+            total = min(total, s[TOTAL + q])
     out[:] = 0
     out[0] = s[PHASE] != TURN
-    out[1] = s[TURNS] // 2 + 1
+    out[1] = s[TURNS] // players + 1
     out[2] = s[PILE + s[PILE_SIZE] - 1] if s[PHASE] == TURN else s[CARD]
-    out[11], out[12] = hidden[p], hidden[q]
-    out[13] = round(10 * (cost[q] - cost[p]))
+    out[11], out[12] = hidden[p], fewest
+    out[13] = round(10 * (rival - cost[p]))
     out[14] = s[ENDER] >= 0
     out[16] = _has_pair(s, p)
     out[17] = _wants(s, p, out[2])
-    out[18] = s[TOTAL + q] - s[TOTAL + p]
+    out[18] = total - s[TOTAL + p]
 
 
 @njit(cache=True)
@@ -166,7 +172,7 @@ def _look(s, action, out):
             out[4] = out[8] = old
             out[7] = old != card and ((up_a and s[VAL + a] == old) or (up_b and s[VAL + b] == old))
     if out[8] != NONE:
-        out[9] = _wants(s, 1 - p, out[8])
+        out[9] = _wants(s, (p + 1) % s[PLAYERS], out[8])
     out[10] = not face_up and out[11] == 1 and not out[14]
 
 
@@ -244,6 +250,8 @@ def _look_all(states, moves, orders, out):
 
 def _choose(net, states):
     """Batched: legal moves, the network's preference for each, and the slot order."""
+    if isinstance(net, many.ManyNet):
+        return many.choose(net, states)
     n = len(states)
     obs = np.empty((n, env.OBS_SIZE), dtype=np.float32)
     masks = np.empty((n, NUM_ACTIONS), dtype=np.bool_)
@@ -253,9 +261,9 @@ def _choose(net, states):
 
 
 @torch.no_grad()
-def record(net, games, seed=3_000_000_000):
+def record(net, games, seed=3_000_000_000, players=2):
     """Self-play. One line per decision: the fields of ``LOOK``."""
-    states, rngs = new_games(seed + np.arange(games))
+    states, rngs = new_games(seed + np.arange(games), players)
     live = np.ones(games, dtype=np.bool_)
     out: list[np.ndarray] = []
     while True:
@@ -273,14 +281,17 @@ def record(net, games, seed=3_000_000_000):
 
 
 @torch.no_grad()
-def match(net, ban, t=0, pairs=4000, seed=4_000_000_000, overrule=0.0):
-    """The restricted copy's points per pair of games, and how often it was overruled.
+def match(net, ban, t=0, pairs=4000, seed=4_000_000_000, overrule=0.0, players=2):
+    """The restricted copy's points per deal, and how often it was overruled.
+
+    It sits in each seat in turn, with unrestricted copies in the others. With more than two
+    players, the points are times the number of players over two: 0.5 stays the fair share.
 
     ``overrule`` > 0 is the control: no ban, but the favourite move is denied that often.
     """
-    n = 2 * pairs
-    states, rngs = new_games(seed + np.arange(n) // 2)
-    seats = np.arange(n) % 2
+    n = players * pairs
+    states, rngs = new_games(seed + np.arange(n) // players, players)
+    seats = np.arange(n) % players
     live = np.ones(n, dtype=np.bool_)
     pick = np.random.default_rng(seed)
     changed = decisions = 0
@@ -305,9 +316,10 @@ def match(net, ban, t=0, pairs=4000, seed=4_000_000_000, overrule=0.0):
         decisions += len(mine)
         moves[mine] = forced
         env.act(states, rngs, rows, moves, orders)
-    totals = states[np.arange(n)[:, None], TOTAL + np.stack([seats, 1 - seats], 1)]
-    points = np.where(totals[:, 0] == totals[:, 1], 0.5, totals[:, 0] < totals[:, 1])
-    return points.reshape(-1, 2).mean(1), changed / decisions
+    totals = states[:, TOTAL : TOTAL + players]
+    best = totals == totals.min(1, keepdims=True)
+    points = (best / best.sum(1, keepdims=True))[np.arange(n), seats]
+    return points.reshape(-1, players).mean(1) * players / 2, changed / decisions
 
 
 @torch.no_grad()
