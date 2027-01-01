@@ -78,6 +78,7 @@ class ColumnNet(nn.Module):
     steps: torch.Tensor
     cards: torch.Tensor
     completes: torch.Tensor
+    kinds: torch.Tensor
 
     def __init__(self, width: int = 256, depth: int = 2, token: int = 64, gifts: bool = False):
         super().__init__()
@@ -122,6 +123,7 @@ class ColumnNet(nn.Module):
                 for a, b, c in triples
             ]
             self.register_buffer("completes", torch.tensor(pairs), persistent=False)
+            self.register_buffer("kinds", torch.tensor(triples), persistent=False)
         steps = torch.arange(self.KINDS).float()[:, None] * torch.tensor(
             [[self.KINDS**2, self.KINDS, 1]]
         )
@@ -263,8 +265,7 @@ def head_to_head(
 class Trainer:
     def __init__(self, args: argparse.Namespace):
         self.args = args
-        self.run = Path(args.run)
-        self.run.mkdir(parents=True, exist_ok=True)
+        self.set_up()
         self.device = args.device or pick_device()
         saved = None
         config: dict[str, Any] = {"kind": args.net, "width": args.width, "depth": args.depth}
@@ -291,6 +292,10 @@ class Trainer:
         seeds = np.random.default_rng([args.seed, self.iteration]).integers(1 << 62, size=args.envs)
         self.states, self.rngs = new_games(seeds)
         self.planted = np.zeros(args.envs, dtype=np.bool_)
+
+    def set_up(self) -> None:
+        self.run = Path(self.args.run)
+        self.run.mkdir(parents=True, exist_ok=True)
 
     @property
     def checkpoint(self) -> Path:
@@ -406,6 +411,18 @@ class Trainer:
         explained = 1 - error / float(data["returns"].var())
         return {"entropy": entropy, "explained": explained, "policy_shift": shift}
 
+    def evaluate(self) -> dict[str, object]:
+        """Measure the agent, and refresh the win table from its own recent rounds."""
+        recent = np.concatenate(self.results)
+        if len(recent) > 5000:
+            self.table = env.win_table(recent)
+        pairs = self.args.eval_pairs
+        return {
+            "mean_score": round(float(recent[:, :2].mean()), 2),
+            "vs_greedy": rate(match(self.net, GREEDY, pairs // 4)),
+            "vs_heuristic": rate(match(self.net, HEURISTIC, pairs)),
+        }
+
     def train(self) -> None:
         args = self.args
         stop = {"now": False}
@@ -431,12 +448,7 @@ class Trainer:
                 **{k: round(v, 4) for k, v in stats.items()},
             }
             if self.iteration % args.eval_every == 0:
-                recent = np.concatenate(self.results)
-                line["mean_score"] = round(float(recent[:, :2].mean()), 2)
-                line["vs_greedy"] = rate(match(self.net, GREEDY, args.eval_pairs // 4))
-                line["vs_heuristic"] = rate(match(self.net, HEURISTIC, args.eval_pairs))
-                if len(recent) > 5000:
-                    self.table = env.win_table(recent)
+                line |= self.evaluate()
                 self.save()
             if self.iteration % args.keep_every == 0:
                 self.save(f"iter{self.iteration:06d}.pt")

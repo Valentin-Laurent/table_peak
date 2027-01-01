@@ -12,6 +12,7 @@
                5. Otherwise discard the drawn card and turn up a face-down one.
                6. Turn up your last card only when 8 points ahead, counting 5 per face-down
                   card. Until then, put unwanted draws on your highest face-up card.
+               With more players, "ahead" means ahead of every one of them.
 """
 
 from __future__ import annotations
@@ -335,7 +336,11 @@ def _pocket_action(s, w):
         elif high >= 0 and s[b + high] > card:
             target = high
 
-    ahead = _points(s, 1 - p if s[PLAYERS] == 2 else (p + 1) % s[PLAYERS]) - _points(s, p)
+    best = 1000
+    for q in range(s[PLAYERS]):
+        if q != p:
+            best = min(best, _points(s, q))
+    ahead = best - _points(s, p)
     hold = hidden == 1 and not last and ahead < w[5]  # not yet time to end the round
     if turn:
         if target < 0 or (hold and s[u + target] == HIDDEN):
@@ -401,6 +406,47 @@ def duel(a, b, pairs, *, seed=0, whole_game=True, setup_a=0, setup_b=0):
     seeds = np.arange(seed, seed + pairs, dtype=np.int64)
     points, margins = _duel(seeds, a, b, setup_a, setup_b, whole_game)
     return points.reshape(-1, 2).mean(1), margins.reshape(-1, 2).mean(1)
+
+
+@njit(cache=True)
+def shares(s, out):
+    """Each player's share of a finished game: 1 for the lowest total, split between ties."""
+    players = s[PLAYERS]
+    best = s[TOTAL : TOTAL + players].min()
+    tied = 0
+    for p in range(players):
+        tied += s[TOTAL + p] == best
+    for p in range(players):
+        out[p] = 1.0 / tied if s[TOTAL + p] == best else 0.0
+
+
+@njit(cache=True, parallel=True)
+def _table(seeds, a, b, players):
+    points = np.zeros(players * len(seeds))
+    width = max(len(a), len(b))
+    for i in prange(len(points)):
+        seat = i % players  # every seat gets the same shuffles
+        bots = np.zeros((players, width))
+        for p in range(players):
+            bot = a if p == seat else b
+            bots[p, : len(bot)] = bot
+        s = np.zeros(ROW, dtype=np.int16)
+        rng = np.array([_seed(seeds[i // players])])
+        start_game(s, players, 0, rng)
+        _play(s, rng, bots, True)
+        out = np.zeros(players)
+        shares(s, out)
+        points[i] = out[seat]
+    return points
+
+
+def table(a, b, deals, players, *, seed=0):
+    """One ``a`` among ``b``s, in each seat in turn. Games won by a, per deal.
+
+    Times ``players``, so that 1 is the fair share whatever the size of the table.
+    """
+    seeds = np.arange(seed, seed + deals, dtype=np.int64)
+    return _table(seeds, a, b, players).reshape(-1, players).mean(1) * players
 
 
 def rate(per_pair) -> str:

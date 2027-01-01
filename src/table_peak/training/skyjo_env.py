@@ -30,6 +30,7 @@ from table_peak.games.skyjo.fast import (
     PILE,
     PILE_SIZE,
     PLACE,
+    PLAYERS,
     ROUND_OVER,
     SCORE,
     SETUP,
@@ -200,10 +201,11 @@ def _plant(s, rng):
     """Give a random player part of a column of a random value, face up.
 
     Either a pair, a pair with the third card on the pile, one card with its match on the pile,
-    or a pair whose third card lies face up in the other player's grid.
+    or a pair whose third card lies face up in the next player's grid.
     """
     value = np.int64(_next(rng) % np.uint64(NUM_VALUES)) + MIN_CARD
-    player = np.int64(_next(rng) % np.uint64(2))
+    player = np.int64(_next(rng) % np.uint64(s[PLAYERS]))
+    other = (player + 1) % s[PLAYERS]
     column = np.int64(_next(rng) % np.uint64(4))
     spare = np.int64(_next(rng) % np.uint64(3))  # the row that stays as it was dealt
     top = PILE + s[PILE_SIZE] - 1
@@ -217,7 +219,7 @@ def _plant(s, rng):
     elif kind == 2:
         wanted[1] = top
     elif kind == 3:
-        wanted.append(VAL + (1 - player) * SLOTS + np.int64(_next(rng) % np.uint64(SLOTS)))
+        wanted.append(VAL + other * SLOTS + np.int64(_next(rng) % np.uint64(SLOTS)))
     shown = 1 if kind == 2 else 3 if kind == 3 else 2
     taken = 0
     for place in wanted:
