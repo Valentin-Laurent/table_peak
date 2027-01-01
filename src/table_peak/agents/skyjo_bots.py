@@ -4,6 +4,14 @@
 ``GREEDY``     takes low discards, swaps out its worst card, ignores columns and opponents.
 ``HEURISTIC``  one-turn lookahead over an evaluation of the board, averaged over the unseen
                cards. Its weights are tuned by ``training/skyjo_tune.py``.
+``POCKET``     six rules of thumb a person can play by, as strong as ``HEURISTIC``:
+               1. Complete a column of equal cards whenever you can, unless they are 0 or less.
+               2. Take the discard if it is 0 or less, or pairs a card of 4 or less.
+               3. Keep a drawn card of 3 or less.
+               4. Put it on your highest face-up card of 6 or more, else on a face-down card.
+               5. Otherwise discard the drawn card and turn up a face-down one.
+               6. Turn up your last card only when 8 points ahead, counting 5 per face-down
+                  card. Until then, put unwanted draws on your highest face-up card.
 """
 
 from __future__ import annotations
@@ -62,6 +70,9 @@ START_WEIGHTS = np.array([2.0, 0.3, 0.0, 0.0, 0.3, 2.0, 15.0, 0.0])
 HEURISTIC = np.array(
     [2.0, 0.291, -1.667, -0.252, 0.427, 4.504, 11.018, 0.775]
 )  # skyjo_tune, 20 generations
+# 3 selects these rules. Then: take the discard up to, keep a drawn card up to, replace face-up
+# cards from, pair equal cards up to, end the round when ahead by, complete columns (1 or 0).
+POCKET = np.array([3.0, 0, 3, 6, 4, 8, 1])
 MAX_TURNS = 400  # per round, all players together; no sensible play gets near it
 
 
@@ -244,6 +255,100 @@ def _heuristic_action(s, w):
 
 
 @njit(cache=True)
+def _points(s, p):
+    """A player's points as a person would count them: 5 for each face-down card."""
+    total = 0
+    for i in range(SLOTS):
+        at = p * SLOTS + i
+        if s[STATUS + at] == HIDDEN:
+            total += 5
+        elif s[STATUS + at] == UP:
+            total += s[VAL + at]
+    return total
+
+
+@njit(cache=True)
+def _in_pair(s, p, slot):
+    b, u = VAL + p * SLOTS, STATUS + p * SLOTS
+    for d in (4, 8):
+        other = (slot + d) % SLOTS
+        if s[u + other] == UP and s[b + other] == s[b + slot]:
+            return True
+    return False
+
+
+@njit(cache=True)
+def _pocket_action(s, w):
+    """Rules simple enough to play by at the table. See ``POCKET`` for the weights."""
+    p = s[CURRENT]
+    b, u = VAL + p * SLOTS, STATUS + p * SLOTS
+    turn, last = s[PHASE] == TURN, s[ENDER] >= 0
+    card = s[PILE + s[PILE_SIZE] - 1] if turn else s[CARD]
+    hidden, high, blank = 0, -1, -1
+    for i in range(SLOTS):
+        if s[u + i] == HIDDEN:
+            hidden += 1
+            if blank < 0:
+                blank = i
+        elif (
+            s[u + i] == UP
+            and not (w[4] > 0 and not last and _in_pair(s, p, i))
+            and (high < 0 or s[b + i] > s[b + high])
+        ):
+            high = i
+    if high < 0:  # nothing but pairs: any face-up card will do
+        for i in range(SLOTS):
+            if s[u + i] == UP and (high < 0 or s[b + i] > s[b + high]):
+                high = i
+
+    target = -1
+    if card > 0 and w[6] > 0:  # complete a column
+        for i in range(SLOTS):
+            x, y = (i + 4) % SLOTS, (i + 8) % SLOTS
+            if (
+                s[u + i] != GONE
+                and s[u + x] == UP
+                and s[u + y] == UP
+                and s[b + x] == card == s[b + y]
+            ):
+                target = i
+    if target < 0 and last:  # final turn: the biggest saving, a face-down card counting 5
+        most = 2 if turn else 0
+        if high >= 0 and s[b + high] - card > most:
+            target, most = high, s[b + high] - card
+        if blank >= 0 and 5 - card > most:
+            target = blank
+    if target < 0 and not last and 0 < card <= w[4]:  # pair it with an equal card
+        for i in range(SLOTS):
+            if s[u + i] != UP or s[b + i] != card:
+                continue
+            for d in (4, 8):
+                j = (i + d) % SLOTS
+                free = s[u + j] == HIDDEN or (s[u + j] == UP and s[b + j] > card)
+                if free and (target < 0 or s[u + target] == HIDDEN):
+                    target = j
+    if target < 0 and not last and card <= (w[1] if turn else w[2]):
+        if high >= 0 and s[b + high] >= w[3] and s[b + high] > card:
+            target = high
+        elif blank >= 0:
+            target = blank
+        elif high >= 0 and s[b + high] > card:
+            target = high
+
+    ahead = _points(s, 1 - p if s[PLAYERS] == 2 else (p + 1) % s[PLAYERS]) - _points(s, p)
+    hold = hidden == 1 and not last and ahead < w[5]  # not yet time to end the round
+    if turn:
+        if target < 0 or (hold and s[u + target] == HIDDEN):
+            return 0
+        return PLACE + target
+    if target >= 0 and not (hold and s[u + target] == HIDDEN):
+        return PLACE + target
+    if hold and high >= 0:
+        return PLACE + high
+    return FLIP + blank if blank >= 0 else PLACE + max(high, 0)
+
+
+@njit(cache=True)
 def bot_action(s, bot, rng):
     if s[TURNS] > MAX_TURNS:  # two passive bots could shuffle cards for ever
         u = STATUS + s[CURRENT] * SLOTS
@@ -254,6 +359,8 @@ def bot_action(s, bot, rng):
         return _random_action(s, rng)
     if bot[0] == 1.0:
         return _greedy_action(s)
+    if bot[0] == 3.0:
+        return _pocket_action(s, bot)
     return _heuristic_action(s, bot)
 
 

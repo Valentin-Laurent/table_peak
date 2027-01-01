@@ -14,7 +14,7 @@ from table_peak.training.skyjo_ppo import ColumnNet, SkyjoNet, Trainer, head_to_
 
 def _args(run: Path) -> argparse.Namespace:
     return argparse.Namespace(
-        run=str(run), hours=1.0, net="columns", device="cpu", seed=0,
+        run=str(run), hours=1.0, net="columns", device="cpu", seed=0, plant=0.25,
         width=32, depth=1, envs=64, steps=16,
         batch=256, epochs=1, lr=1e-3, lam=0.95, entropy=0.03, entropy_end=0.002, anneal=1e6,
         eval_every=1000, eval_pairs=4, keep_every=1000,

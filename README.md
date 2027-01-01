@@ -52,8 +52,8 @@ It plays itself on the fast simulator and measures itself against hand-written b
 the same command resumes.
 
 These settings win 71.5% of full games against the strongest hand-written bot after about 40
-minutes on 4 cores. The agent in the web app was resumed twice from there, with `--anneal 1.5e8`
-and then `3.4e8`, about 3 hours in all: 74.5%.
+minutes on 4 cores. Resumed twice from there, with `--anneal 1.5e8` and then `3.4e8`, about 3 hours
+in all: 74.5%.
 
 ```sh
 .venv/bin/python -m table_peak.training.skyjo_ppo --run runs/skyjo/col --hours 0.7 \
@@ -62,13 +62,33 @@ and then `3.4e8`, about 3 hours in all: 74.5%.
 
 `skyjo_critic` then trains a sharper judge of positions for a finished agent, which
 `agents/skyjo_lookahead.py` uses to search one turn ahead exactly (about 2 more points).
-`skyjo_distill` teaches an agent its own lookahead's choices.
+
+Self-play can rule out a good move for good: that 74.5% agent never completed a column of 8s or
+above, because it never saw one. `skyjo_distill` cures this in a few minutes. It shows the agent
+positions with pairs on offer, and corrects the moves that its own lookahead finds clearly wrong.
+Copy the result to a run folder as `last.pt` to train it further (`--plant` keeps showing a few
+such positions). Two rounds of this made the agent in the web app: 82.1%.
+
+```sh
+.venv/bin/python -m table_peak.training.skyjo_distill --agent runs/skyjo/col/last.pt \
+  --out runs/skyjo/taught.pt --plant 0.6 --blatant 0.15 --keep 0 --lr 1e-3 --updates 4 --hours 0.1
+```
 
 To put a trained agent in the web app, export its checkpoint:
 
 ```sh
 .venv/bin/python -c "from table_peak.agents.skyjo_neural import export; export('runs/skyjo/col/last.pt')"
 ```
+
+### See how the Skyjo agent wins
+
+```sh
+.venv/bin/python -m table_peak.analysis.skyjo_habits --out runs/skyjo/habits
+```
+
+It records the agent's decisions in a player's terms, then plays it against copies of itself that
+may not use one habit, to see what each habit is worth. The `POCKET` bot in
+`agents/skyjo_bots.py` plays six rules a person can remember.
 
 ## Development
 
