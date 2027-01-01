@@ -199,8 +199,8 @@ def step_batch(states, rngs, actions, orders, table, rewards, dones, results):
 def _plant(s, rng):
     """Give a random player part of a column of a random value, face up.
 
-    Either a pair, a pair with the third card on the pile, or one card with its match on the
-    pile.
+    Either a pair, a pair with the third card on the pile, one card with its match on the pile,
+    or a pair whose third card lies face up in the other player's grid.
     """
     value = np.int64(_next(rng) % np.uint64(NUM_VALUES)) + MIN_CARD
     player = np.int64(_next(rng) % np.uint64(2))
@@ -211,12 +211,14 @@ def _plant(s, rng):
     third = VAL + player * SLOTS + column + 4 * spare
     if s[third] == value:
         return
-    kind = _next(rng) % np.uint64(3)
+    kind = _next(rng) % np.uint64(4)
     if kind == 1:
         wanted.append(top)
     elif kind == 2:
         wanted[1] = top
-    shown = 1 if kind == 2 else 2
+    elif kind == 3:
+        wanted.append(VAL + (1 - player) * SLOTS + np.int64(_next(rng) % np.uint64(SLOTS)))
+    shown = 1 if kind == 2 else 3 if kind == 3 else 2
     taken = 0
     for place in wanted:
         if s[place] != value:
@@ -231,7 +233,7 @@ def _plant(s, rng):
             s[at], s[place] = s[place], s[at]
         taken += 1
     if taken >= 2:
-        for place in wanted[:shown]:
+        for place in wanted[: min(shown, taken)]:
             s[place - VAL + STATUS] = UP
 
 

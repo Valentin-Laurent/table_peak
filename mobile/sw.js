@@ -1,6 +1,6 @@
 // Keeps the whole app on the phone, so that it opens and plays offline. `node stamp.mjs` fills
 // in the two lines below; a new version downloads in the background and opens next time.
-const VERSION = "table-peak-b760c72c9719";
+const VERSION = "table-peak-d8b5047534e7";
 const FILES = ["./","index.html","style.css","manifest.webmanifest","fonts/fredoka.woff2","net/quoridor_net.wasm","icons/icon-192.png","icons/icon-512.png","icons/maskable-512.png","js/agents.js","js/brain.js","js/main.js","js/quoridor-agent.js","js/quoridor-ui.js","js/quoridor.js","js/skyjo-agent.js","js/skyjo-ui.js","js/skyjo.js","js/tictactoe.js","js/ui.js","js/weights.js","js/worker.js","weights/quoridor5.bin","weights/quoridor7.bin","weights/quoridor9.bin","weights/skyjo.bin"];
 
 self.addEventListener("install", (event) => {
