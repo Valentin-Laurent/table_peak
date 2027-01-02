@@ -1,12 +1,14 @@
-// The trained Skyjo agent: a port of ColumnNet (training/skyjo_ppo.py) and of the encoder that
-// feeds it (training/skyjo_env.py). It uses hidden cards only as counts of unseen cards, which
-// both players can work out.
+// The trained Skyjo agents: ports of ColumnNet (training/skyjo_ppo.py), for two players, and of
+// ManyNet (training/skyjo_many.py), which adds the players beyond the next, with the encoders that
+// feed them. They use hidden cards only as counts of unseen cards, which every player can work out.
 
 import { DRAWN, FLIP, GONE, HIDDEN, PLACE, SLOTS, TARGET, TURN } from "./skyjo.js";
 
 const CONTENTS = 969; // distinct columns, once sorted
 const TOKEN = 64, WIDTH = 256, CARDS = 15, REST = 59;
-const FORCE_AFTER = 200; // turns after which the agent must turn cards up
+const SEAT = 8, TABLE = 12; // inputs for each player beyond the next, and for the whole table
+// Turns after which the agent must turn cards up, as in training.
+const forceAfter = (players) => (players === 2 ? 200 : 60 * players);
 
 /** Sorts a grid as in training. kinds: 0 cleared, 1 face down, else card + 4. */
 function canonical(s, p) {
@@ -25,11 +27,12 @@ function canonical(s, p) {
 }
 
 export function encode(s) {
-  const me = s.current;
-  const grids = [canonical(s, me), canonical(s, 1 - me)];
+  const me = s.current, players = s.val.length;
+  const seats = s.val.map((_, d) => (me + d) % players); // in turn order
+  const grids = seats.map((p) => canonical(s, p));
   const counts = new Array(CARDS).fill(0);
   for (const v of s.deck) counts[v + 2]++;
-  for (const p of [0, 1]) s.val[p].forEach((v, i) => s.status[p][i] === HIDDEN && counts[v + 2]++);
+  for (const p of seats) s.val[p].forEach((v, i) => s.status[p][i] === HIDDEN && counts[v + 2]++);
   const unseen = counts.reduce((a, b) => a + b, 0);
   const mean = counts.reduce((sum, n, k) => sum + n * (k - 2), 0) / unseen;
 
@@ -42,22 +45,23 @@ export function encode(s) {
   rest[45] = turn ? 1 : 0;
   rest[46] = turn ? 0 : 1;
   const extra = 47;
-  grids.forEach(({ kinds }, who) => {
+  const about = grids.map(({ kinds }, d) => {
     const hidden = kinds.filter((k) => k === 1).length;
     const seen = kinds.reduce((sum, k) => sum + (k >= 2 ? k - 4 : 0), 0);
-    rest[extra + 3 * who] = hidden / 12;
-    rest[extra + 3 * who + 1] = (seen + hidden * mean) / 40;
-    rest[extra + 3 * who + 2] = s.totals[who ? 1 - me : me] / TARGET;
+    return { hidden, points: seen + hidden * mean, total: s.totals[seats[d]] };
+  });
+  about.slice(0, 2).forEach(({ hidden, points, total }, who) => {
+    rest.set([hidden / 12, points / 40, total / TARGET], extra + 3 * who);
   });
   rest[extra + 6] = s.ender >= 0 ? 1 : 0;
   rest[extra + 7] = s.deck.length / 125;
   rest[extra + 8] = mean / 6;
   rest[extra + 9] = rest[extra + 1] - rest[extra + 4];
   rest[extra + 10] = rest[extra + 2] - rest[extra + 5];
-  rest[extra + 11] = s.turns / 50;
+  rest[extra + 11] = (2 * s.turns) / players / 50;
 
   const { kinds, order } = grids[0];
-  const forced = s.turns > FORCE_AFTER;
+  const forced = s.turns > forceAfter(players);
   const mask = new Array(25).fill(false);
   mask[0] = turn && !forced;
   for (let i = 0; i < SLOTS; i++) {
@@ -66,7 +70,7 @@ export function encode(s) {
     mask[FLIP + i] = !turn && kinds[i] === 1;
   }
   if (!mask.includes(true)) mask[PLACE] = true;
-  // The cards (as kinds) that would complete one of the opponent's columns.
+  // The cards (as kinds) that would complete one of the next player's columns.
   const wanted = new Set();
   for (let c = 0; c < SLOTS; c += 3) {
     const [x, y, z] = grids[1].kinds.slice(c, c + 3);
@@ -74,7 +78,27 @@ export function encode(s) {
     else if (y === z && y >= 2 && x > y) wanted.add(y);
   }
   const card = turn ? top : s.card;
-  return { contents: grids.map((g) => g.contents), rest, mask, order, card, kinds, wanted };
+  const view = { contents: grids.map((g) => g.contents), rest, mask, order, card, kinds, wanted };
+  return players === 2 ? view : { ...view, ...encodeTable(s, seats, about) };
+}
+
+/** What the two-player agent does not know: the players beyond the next, and the whole table. */
+function encodeTable(s, seats, about) {
+  const [mine, ...others] = about;
+  const players = seats.length;
+  const far = about.slice(2).map(({ hidden, points, total }, i) => [
+    1, hidden / 12, points / 40, total / TARGET,
+    (points - mine.points) / 40, (total - mine.total) / TARGET, s.ender === seats[i + 2] ? 1 : 0, (i + 2) / 8,
+  ]);
+  const table = new Float32Array(TABLE);
+  table[players - 2] = 1;
+  const least = (key) => Math.min(...others.map((o) => o[key]));
+  table[7] = (least("points") - mine.points) / 40;
+  table[8] = least("hidden") / 12;
+  table[9] = (least("total") - mine.total) / TARGET;
+  table[10] = players / 8;
+  table[11] = s.ender >= 0 ? seats.indexOf(s.ender) / 8 : 0;
+  return { far, table };
 }
 
 export class SkyjoAgent {
@@ -89,10 +113,10 @@ export class SkyjoAgent {
 
   /** Weights as PyTorch stores them, [out][in]. */
   linear(name, x) {
-    const w = this.t[`${name}.weight`], b = this.t[`${name}.bias`];
-    const out = new Float32Array(b.length);
-    for (let o = 0; o < b.length; o++) {
-      let sum = b[o];
+    const w = this.t[`${name}.weight`], b = this.t[`${name}.bias`]; // some layers have no bias
+    const out = new Float32Array(w.length / x.length);
+    for (let o = 0; o < out.length; o++) {
+      let sum = b ? b[o] : 0;
       for (let i = 0, k = o * x.length; i < x.length; i++) sum += w[k + i] * x[i];
       out[o] = sum;
     }
@@ -107,12 +131,35 @@ export class SkyjoAgent {
     return x.map((v, i) => (v - mean) * scale * w[i] + b[i]);
   }
 
+  /** The players beyond the next, as their average and their maximum, and the table. */
+  rivals({ contents, far, table }) {
+    const each = far.map((seat, i) => {
+      const x = new Float32Array(TOKEN + SEAT);
+      for (const content of contents[i + 2]) {
+        const row = (content + CONTENTS) * TOKEN;
+        for (let k = 0; k < TOKEN; k++) x[k] += this.t["alone.weight"][row + k];
+      }
+      x.set(seat, TOKEN);
+      return this.linear("seat.2", this.linear("seat.0", x).map(relu));
+    });
+    const mean = each[0].map((_, k) => each.reduce((sum, e) => sum + e[k], 0) / each.length);
+    const most = each[0].map((_, k) => Math.max(...each.map((e) => e[k])));
+    return Float32Array.of(...mean, ...most, ...table);
+  }
+
   /** The best move for the player whose turn it is, and the network's value for them. */
   think(s) {
-    const { contents, rest, mask, order, card, kinds, wanted } = encode(s);
+    const view = encode(s);
+    const { contents, rest, mask, order, card, kinds, wanted } = view;
+    const rivals = view.far && this.rivals(view);
+    const plus = (h, name) => {
+      if (!rivals) return h;
+      const more = this.linear(name, rivals);
+      return h.map((v, i) => v + more[i]);
+    };
     const input = new Float32Array(2 * TOKEN + REST);
     const mine = [];
-    contents.forEach((four, who) =>
+    contents.slice(0, 2).forEach((four, who) =>
       four.forEach((content) => {
         const row = content + who * CONTENTS;
         const a = row * TOKEN, b = (row * CARDS + card + 2) * TOKEN;
@@ -125,10 +172,10 @@ export class SkyjoAgent {
       }),
     );
     input.set(rest, 2 * TOKEN);
-    let h = input;
-    for (const [dense, norm] of [["body.0", "body.1"], ["body.3", "body.4"]]) {
-      h = this.norm(norm, this.linear(dense, h)).map(relu);
-    }
+    let h = plus(this.linear("body.0", input), "others");
+    h = this.norm("body.1", h).map(relu);
+    h = this.norm("body.4", this.linear("body.3", h)).map(relu);
+    h = plus(h, "ending");
     const joined = this.linear("join", h);
     const logits = new Float32Array(25);
     logits[0] = this.linear("draw", h)[0];
@@ -140,7 +187,7 @@ export class SkyjoAgent {
         logits[FLIP + 3 * c + r] = six[3 + r];
       }
     });
-    // Leaving a card that the opponent waits for has a learned price.
+    // Leaving a card that the next player waits for has a learned price.
     const price = this.linear("price", h), priceOf = this.t["price_of.weight"];
     for (let i = 0; i < SLOTS; i++) {
       if (wanted.has(kinds[i])) logits[PLACE + i] += price[0] + priceOf[2 * (kinds[i] - 2)];

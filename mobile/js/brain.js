@@ -17,7 +17,10 @@ function once(name, load) {
 
 const weights = async (name) => parseWeights(await loadBytes(`../weights/${name}.bin`));
 
-const skyjo = () => once("skyjo", async () => new SkyjoAgent(await weights("skyjo")));
+const skyjo = (players) => {
+  const name = players === 2 ? "skyjo" : "skyjo-many";
+  return once(name, async () => new SkyjoAgent(await weights(name)));
+};
 
 const quoridor = (size) =>
   once(`quoridor${size}`, async () => {
@@ -26,6 +29,6 @@ const quoridor = (size) =>
   });
 
 export async function think({ game, state, sims, vary }) {
-  if (game === "skyjo") return (await skyjo()).think(state);
+  if (game === "skyjo") return (await skyjo(state.val.length)).think(state);
   return search(await quoridor(state.n), state, sims, { vary });
 }

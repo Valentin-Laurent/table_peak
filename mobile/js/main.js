@@ -30,7 +30,7 @@ function drawHome() {
   const going = (key, text) => (load(key) ? "Continue your game" : text);
   const item = (id, name, about) => `<button data-go="${id}">${pictures[id]}<span><b>${name}</b><span>${about}</span></span></button>`;
   root.innerHTML = `<div class="home">${landscape}<h1>Table Peak</h1><nav>
-    ${item("skyjo", "Skyjo", going("skyjo", "To 100 points, against the trained agent"))}
+    ${item("skyjo", "Skyjo", going("skyjo", "To 100 points, against one to seven agents"))}
     ${item("quoridor", "Quoridor", going("quoridor", "Three boards, three levels"))}
     ${item("tictactoe", "TicTacToe", "The agent never loses")}</nav></div>`;
 }

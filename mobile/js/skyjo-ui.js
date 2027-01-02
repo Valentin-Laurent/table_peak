@@ -1,23 +1,28 @@
-// The Skyjo screen: full games to 100 points against the trained agent.
+// The Skyjo screen: full games to 100 points against one to seven trained agents.
 import { ask } from "./agents.js";
 import * as sk from "./skyjo.js";
 import { FAILED, header, load, onTap, record, save, tally, wait } from "./ui.js";
 
-const ME = 0, AGENT = 1;
+const ME = 0;
+const MOST = 7; // agents
 
 export function mount(root, home) {
   const saved = load("skyjo");
-  let s = saved?.s ?? sk.deal();
+  let s = saved?.s ?? null;
   let round = saved?.round ?? 1;
   let setup = []; // slots picked for the first reveal
   let picked = null; // "take": the discard is chosen; "throw": the drawn card goes away
   let hint = null;
   let fresh = null; // [player, slot] just played, for the animation
   let note = "";
-  let asking = false; // whether to give up this game
-  let turn = 0; // numbers the agent's turns: a quick reply from the person ends the last one
+  let choosing = !s; // the number of agents, for a new game
+  let latest = {}; // each player's last slot, until the person's next move
+  let turn = 0; // numbers the agents' turns: a quick reply from the person ends the last one
   let alive = true;
 
+  const many = () => s.val.length > 2;
+  const agents = () => s.val.map((_, p) => p).slice(1);
+  const name = (p) => (many() ? `Agent ${p}` : "The agent");
   const keep = () => save("skyjo", { s, round });
   const myTurn = () => s.current === ME && (s.phase === sk.TURN || s.phase === sk.DRAWN);
 
@@ -30,7 +35,7 @@ export function mount(root, home) {
   }
 
   function grid(p) {
-    const small = p === AGENT;
+    const small = p !== ME;
     const cells = s.val[p].map((value, slot) => {
       const status = s.status[p][slot];
       if (status === sk.GONE) return '<div class="card gone"></div>';
@@ -42,6 +47,7 @@ export function mount(root, home) {
         if (can) [extra, act] = ["can", "slot"];
         if (hint?.slot === slot) extra = "hint";
       }
+      if (small && many() && latest[p] === slot) extra += " latest";
       if (fresh && fresh[0] === p && fresh[1] === slot) extra += " new";
       const shownNow = !hidden || (p === ME && setup.includes(slot));
       return card(shownNow ? value : null, { small, extra, act, slot });
@@ -52,14 +58,25 @@ export function mount(root, home) {
   function bar(p) {
     const points = s.phase === sk.OVER ? "" : `showing ${sk.shown(s, p)}`;
     const on = s.phase !== sk.OVER && (s.phase === sk.SETUP ? p === ME : s.current === p);
-    return `<div class="bar ${on ? "on" : ""}"><b>${p === ME ? "You" : "Agent"}</b><span>${points}</span><span>${s.totals[p]} points</span></div>`;
+    return `<div class="bar ${on ? "on" : ""}"><b>${p === ME ? "You" : "Agent"}</b><span>${many() && s.scores ? gained(p) : points}</span><span>${s.totals[p]} points</span></div>`;
+  }
+
+  const gained = (p) => `${s.scores[p] >= 0 ? "+" : "−"}${Math.abs(s.scores[p])}`;
+
+  /** Several agents, in the order they play. */
+  function table() {
+    const columns = { 2: 2, 3: 3, 4: 2, 5: 3, 6: 3, 7: 4 }[agents().length];
+    const seats = agents().map((p) => `<div class="seat ${s.phase !== sk.OVER && s.phase !== sk.SETUP && s.current === p ? "on" : ""}">
+      <p><b>${name(p)}</b><span>${s.totals[p]}<i> pts</i></span></p>${grid(p)}
+      <p><span>${s.scores ? gained(p) : `${s.ender === p ? "ended with" : "shows"} ${sk.shown(s, p)}`}</span></p></div>`);
+    return `<div class="table ${columns > 3 ? "tight" : ""}" style="--cols:${columns};--rows:${Math.ceil(seats.length / columns)}">${seats.join("")}</div>`;
   }
 
   function prompt() {
     if (note) return note;
     if (s.phase === sk.SETUP) return "Turn over two of your cards.";
-    if (!myTurn()) return "The agent is thinking.";
-    const last = s.ender === AGENT ? "Last turn! " : "";
+    if (!myTurn()) return many() ? "The agents are playing." : "The agent is thinking.";
+    const last = s.ender >= 0 ? "Last turn! " : "";
     if (s.phase === sk.TURN) return picked ? `Tap the card that the ${top()} replaces.` : `${last}Draw a card, or take the ${top()}.`;
     if (picked) return "Now turn over a face-down card.";
     return `Put the ${s.card} on a card, or tap the discard pile to throw it away.`;
@@ -69,18 +86,35 @@ export function mount(root, home) {
 
   function result() {
     const over = sk.gameOver(s);
-    const [mine, theirs] = s.totals;
+    const first = sk.leaders(s);
     const title = !over ? `Round ${round} is over.`
-      : mine < theirs ? "You win the game!" : mine > theirs ? "The agent wins the game." : "The game is a draw.";
-    const double = s.doubled ? ` ${s.ender === ME ? "Your" : "The agent's"} points doubled for ending without the lowest score.` : "";
-    const row = (name, p) => `<span>${name}</span><b>${s.scores[p] >= 0 ? "+" : "−"}${Math.abs(s.scores[p])}</b><span>${s.totals[p]} points</span>`;
-    return `<p class="say">${title}${double}</p><div class="scores">${row("You", ME)}${row("Agent", AGENT)}</div>
-      <p class="bar"><span>${over ? tally("skyjo") : ""}</span></p>
-      <div class="actions"><button class="btn main" data-do="${over ? "restart" : "next"}">${over ? "New game" : "Next round"}</button></div>`;
+      : first.length > 1 ? (many() ? `${first.map((p) => (p === ME ? "You" : name(p))).join(" and ")} share the win.` : "The game is a draw.")
+        : first[0] === ME ? "You win the game!" : `${name(first[0])} wins the game.`;
+    const double = s.doubled ? ` ${s.ender === ME ? "Your" : `${name(s.ender)}'s`} points doubled for ending without the lowest score.` : "";
+    const row = (who, p) => `<span>${who}</span><b>${gained(p)}</b><span>${s.totals[p]} points</span>`;
+    const scores = many() ? "" : `<div class="scores">${row("You", ME)}${row("Agent", 1)}</div>`;
+    return `<p class="say">${title}${double}</p>${scores}
+      <p class="bar"><span>${over ? tally(key(), many() ? "agents" : "agent") : ""}</span></p>
+      <div class="actions"><button class="btn main" data-do="${over ? "again" : "next"}">${over ? "Play again" : "Next round"}</button></div>`;
+  }
+
+  const key = () => (many() ? `skyjo-${s.val.length}` : "skyjo");
+
+  function chooser() {
+    const going = s && s.phase !== sk.OVER;
+    const choices = Array.from({ length: MOST }, (_, i) => `<button class="btn" data-do="start" data-agents="${i + 1}">${i + 1}</button>`);
+    return `<div class="game skyjo">${header("New Skyjo game")}<div class="space"></div>
+      <p class="say">How many agents do you want to play against?</p><div class="choices">${choices.join("")}</div>
+      <p class="say soft">${going ? "This ends the game you are playing." : ""}</p>
+      <div class="actions">${s ? `<button class="btn main" data-do="stay">${going ? "Keep playing" : "Back"}</button>` : ""}</div><div class="space"></div></div>`;
   }
 
   function draw() {
     if (!alive) return;
+    if (choosing) {
+      root.innerHTML = chooser();
+      return;
+    }
     const over = s.phase === sk.OVER;
     const canDraw = myTurn() && s.phase === sk.TURN;
     const canDiscard = canDraw || (myTurn() && s.phase === sk.DRAWN);
@@ -89,19 +123,17 @@ export function mount(root, home) {
       <div>${card(null, { act: canDraw ? "deck" : "", extra: hint?.deck ? "hint" : canDraw && !picked ? "can" : "", label: "deck" })}${s.deck.length} left</div>
       <div>${card(top(), { act: canDiscard ? "discard" : "", extra: hint?.discard ? "hint" : picked ? "sel" : canDiscard ? "can" : "", label: `discard pile, ${top()}` })}discard</div>
       <div>${drawn ? card(s.card, { extra: "new" }) : '<div class="empty"></div>'}${drawn ? "drawn" : "&nbsp;"}</div></div>`;
-    const foot = asking
-      ? `<p class="say">Give up this game and start a new one?</p><div class="actions"><button class="btn" data-do="stay">Keep playing</button><button class="btn main" data-do="restart">New game</button></div>`
-      : `<p class="say" aria-live="polite">${prompt()}</p><div class="actions"><button class="btn" data-do="hint" ${myTurn() ? "" : "disabled"}>What would the agent do?</button></div>`;
-    root.innerHTML = `<div class="game skyjo">${header(`Skyjo, round ${round}`, '<button data-do="ask">New game</button>')}
-      ${bar(AGENT)}${grid(AGENT)}<div class="space"></div>${over ? "" : piles}<div class="space"></div>
+    const foot = `<p class="say" aria-live="polite">${prompt()}</p><div class="actions"><button class="btn" data-do="hint" ${myTurn() ? "" : "disabled"}>What would the agent do?</button></div>`;
+    root.innerHTML = `<div class="game skyjo ${many() ? "many" : ""}" style="--rows:${agents().length > 3 ? 2 : 1}">${header(`Skyjo, round ${round}`, '<button data-do="ask">New game</button>')}
+      ${many() ? table() : bar(1) + grid(1)}<div class="space"></div>${over ? "" : piles}<div class="space"></div>
       ${grid(ME)}${bar(ME)}${over ? result() : foot}</div>`;
     fresh = null;
   }
 
   function finishIfOver() {
     if (sk.gameOver(s)) {
-      const [mine, theirs] = s.totals;
-      record("skyjo", mine < theirs ? "won" : mine > theirs ? "lost" : "drawn");
+      const first = sk.leaders(s);
+      record(key(), !first.includes(ME) ? "lost" : first.length > 1 ? "drawn" : "won");
     }
   }
 
@@ -110,24 +142,28 @@ export function mount(root, home) {
     const p = s.current;
     sk.play(s, move);
     picked = hint = null;
-    if (move > 0) fresh = [p, (move - 1) % sk.SLOTS];
+    if (p === ME) latest = {};
+    if (move > 0) fresh = [p, (latest[p] = (move - 1) % sk.SLOTS)];
     if (s.phase === sk.OVER) finishIfOver();
     keep();
     draw();
   }
 
-  async function agentTurn() {
+  /** Plays for the agents until it is the person's turn. With more of them, each is quicker. */
+  async function agentsPlay() {
     const game = s, mine = ++turn;
+    const pace = 1 / Math.sqrt(agents().length);
     const here = () => alive && s === game && turn === mine;
     try {
-      while (here() && s.current === AGENT && (s.phase === sk.TURN || s.phase === sk.DRAWN)) {
-        const [{ move }] = await Promise.all([ask({ game: "skyjo", state: s }), wait(700)]);
+      while (here() && s.current !== ME && (s.phase === sk.TURN || s.phase === sk.DRAWN)) {
+        const [{ move }] = await Promise.all([ask({ game: "skyjo", state: s }), wait(700 * pace)]);
         if (!here()) return;
         const place = move >= sk.PLACE && move < sk.FLIP;
-        note = move === 0 ? "The agent draws." : s.phase === sk.TURN ? `The agent takes the ${top()}.`
-          : place ? `The agent keeps the ${s.card}.` : `The agent throws the ${s.card} away.`;
+        const who = name(s.current);
+        note = move === 0 ? `${who} draws.` : s.phase === sk.TURN ? `${who} takes the ${top()}.`
+          : place ? `${who} keeps the ${s.card}.` : `${who} throws the ${s.card} away.`;
         act(move);
-        await wait(move === 0 ? 400 : 1100);
+        await wait((move === 0 ? 400 : 1100) * pace);
       }
     } catch {
       if (!here()) return;
@@ -142,9 +178,10 @@ export function mount(root, home) {
 
   const stop = onTap(root, {
     home,
-    ask: () => { asking = s.phase !== sk.OVER; asking ? draw() : handlers.restart(); },
-    stay: () => { asking = false; draw(); },
-    restart: () => handlers.restart(),
+    ask: () => { choosing = true; draw(); },
+    stay: () => { choosing = false; draw(); },
+    start: (el) => restart(Number(el.dataset.agents) + 1),
+    again: () => restart(s.val.length),
     next: () => {
       s = sk.deal(s.totals, s.ender);
       round++;
@@ -163,17 +200,17 @@ export function mount(root, home) {
         setup.push(slot);
         if (setup.length === 2) {
           const first = s.starter === null;
-          sk.reveal(s, setup, [0, 1]);
+          sk.reveal(s, s.val.map((_, p) => (p === ME ? setup : [0, 1])));
           setup = [];
           keep();
-          if (first) note = s.current === ME ? "" : "The agent has the higher cards and starts.";
+          if (first) note = s.current === ME ? "" : `${name(s.current)} has the ${many() ? "highest" : "higher"} cards and starts.`;
           draw();
-          if (s.current === AGENT) agentTurn();
+          if (s.current !== ME) agentsPlay();
         } else draw();
         return;
       }
       act((picked === "throw" ? sk.FLIP : sk.PLACE) + slot);
-      if (s.phase !== sk.OVER) agentTurn();
+      if (s.phase !== sk.OVER) agentsPlay();
     },
     hint: async () => {
       const game = s, turns = s.turns, phase = s.phase;
@@ -195,25 +232,24 @@ export function mount(root, home) {
     },
   });
 
-  const handlers = {
-    restart: () => {
-      s = sk.deal();
-      round = 1;
-      begin();
-    },
-  };
+  function restart(players) {
+    s = sk.deal(Array(players).fill(0));
+    round = 1;
+    begin();
+  }
 
   function begin() {
     setup = [];
     picked = hint = null;
+    latest = {};
     note = "";
-    asking = false;
+    choosing = false;
     keep();
     draw();
   }
 
   draw();
-  if (s.current === AGENT && s.phase !== sk.SETUP && s.phase !== sk.OVER) agentTurn();
+  if (s && s.current !== ME && s.phase !== sk.SETUP && s.phase !== sk.OVER) agentTurn();
   return () => {
     alive = false;
     stop();

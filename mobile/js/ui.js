@@ -28,9 +28,9 @@ export function record(key, result) {
   save(`tally-${key}`, tally);
 }
 
-export const tally = (key) => {
+export const tally = (key, who = "agent") => {
   const t = load(`tally-${key}`);
-  return t ? `You ${t.won}, agent ${t.lost}${t.drawn ? `, drawn ${t.drawn}` : ""}` : "";
+  return t ? `You ${t.won}, ${who} ${t.lost}${t.drawn ? `, drawn ${t.drawn}` : ""}` : "";
 };
 
 export const header = (title, action = "") =>
