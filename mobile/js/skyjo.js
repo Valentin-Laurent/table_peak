@@ -1,4 +1,4 @@
-// Skyjo rules for two players: a port of src/table_peak/games/skyjo/fast.py, which is itself
+// Skyjo rules for two to eight players: a port of src/table_peak/games/skyjo/fast.py, which is itself
 // checked against the reference engine. tests/skyjo.test.mjs replays its games here.
 //
 // Moves: 0 draws from the deck; 1 + slot puts the card in play in a slot (the discard, or the
@@ -28,13 +28,14 @@ function fullDeck() {
   return deck;
 }
 
-/** Deals a round. `starter` is null in the first one: the highest reveal decides. */
+/** Deals a round, for as many players as totals. `starter` is null in the first one: the
+ * highest reveal decides. */
 export function deal(totals = [0, 0], starter = null) {
   const deck = shuffle(fullDeck());
-  const val = [0, 1].map(() => deck.splice(-SLOTS));
+  const val = totals.map(() => deck.splice(-SLOTS));
   return {
     val,
-    status: [0, 1].map(() => Array(SLOTS).fill(HIDDEN)),
+    status: totals.map(() => Array(SLOTS).fill(HIDDEN)),
     deck,
     pile: [deck.pop()],
     totals: [...totals],
@@ -48,20 +49,26 @@ export function deal(totals = [0, 0], starter = null) {
   };
 }
 
-/** Both players reveal two cards, then the round begins. */
-export function reveal(s, mine, theirs) {
-  const sums = [mine, theirs].map((slots, p) => {
+/** Every player reveals two cards (picks[player] = slots), then the round begins. */
+export function reveal(s, picks) {
+  const sums = picks.map((slots, p) => {
     for (const i of slots) s.status[p][i] = UP;
     return slots.reduce((sum, i) => sum + s.val[p][i], 0);
   });
   if (s.starter === null) {
-    while (sums[0] === sums[1]) {
-      for (const p of [0, 1]) {
+    const highest = (players) => {
+      const most = Math.max(...players.map((p) => sums[p]));
+      return players.filter((p) => sums[p] === most);
+    };
+    let first = highest([...sums.keys()]);
+    while (first.length > 1) {
+      for (const p of first) {
         sums[p] = draw(s);
         s.pile.push(sums[p]);
       }
+      first = highest(first);
     }
-    s.current = sums[0] > sums[1] ? 0 : 1;
+    s.current = first[0];
   }
   s.phase = TURN;
 }
@@ -105,7 +112,7 @@ export function play(s, move) {
   s.card = null;
   s.turns++;
   if (s.ender < 0 && !s.status[p].includes(HIDDEN)) s.ender = p;
-  s.current = 1 - p;
+  s.current = (p + 1) % s.val.length;
   s.phase = TURN;
   if (s.ender === s.current) finish(s);
   return cleared;
@@ -132,16 +139,20 @@ export function shown(s, p) {
 }
 
 function finish(s) {
-  for (const p of [0, 1]) {
+  for (const p of s.val.keys()) {
     s.status[p] = s.status[p].map((k) => (k === HIDDEN ? UP : k));
     clearColumns(s, p, false);
   }
-  s.scores = [shown(s, 0), shown(s, 1)];
+  s.scores = s.val.map((_, p) => shown(s, p));
   const mine = s.scores[s.ender];
-  s.doubled = s.scores[1 - s.ender] <= mine && mine > 0;
-  if (s.scores[1 - s.ender] <= mine) s.scores[s.ender] = Math.max(2 * mine, 0);
+  const beaten = s.scores.some((score, p) => p !== s.ender && score <= mine);
+  s.doubled = beaten && mine > 0;
+  if (beaten) s.scores[s.ender] = Math.max(2 * mine, 0);
   s.totals = s.totals.map((t, p) => t + s.scores[p]);
   s.phase = OVER;
 }
+
+/** The players with the lowest total. */
+export const leaders = (s) => [...s.totals.keys()].filter((p) => s.totals[p] === Math.min(...s.totals));
 
 export const gameOver = (s) => s.phase === OVER && Math.max(...s.totals) >= TARGET;

@@ -66,6 +66,10 @@ class ColumnNet(nn.Module):
     Scoring in Skyjo happens by column, and a column has under a thousand distinct contents,
     so each gets its own learned vector, as does each pairing with the card in play. Columns
     share these vectors and the move head, so what is learned for one holds for all four.
+
+    The opponent's columns reach the move head only in summary, which hides that one of our
+    cards is the very one they wait for. With ``gifts``, every move that would leave them such
+    a card pays a learned price, which depends on the card and the situation.
     """
 
     KINDS = env.SLOT_KINDS
@@ -73,12 +77,17 @@ class ColumnNet(nn.Module):
     number: torch.Tensor
     steps: torch.Tensor
     cards: torch.Tensor
+    completes: torch.Tensor
+    kinds: torch.Tensor
 
-    def __init__(self, width: int = 256, depth: int = 2, token: int = 64):
+    def __init__(self, width: int = 256, depth: int = 2, token: int = 64, gifts: bool = False):
         super().__init__()
         self.config: dict[str, object] = {
             "kind": "columns", "width": width, "depth": depth, "token": token,
         }  # fmt: skip
+        self.gifts = gifts
+        if gifts:
+            self.config["gifts"] = True
         # Observations sort each column, so only non-increasing triples occur: 969 of them.
         k = self.KINDS
         triples = [(a, b, c) for a in range(k) for b in range(a + 1) for c in range(b + 1)]
@@ -103,6 +112,18 @@ class ColumnNet(nn.Module):
         self.move = nn.Sequential(nn.Linear(token, token), nn.ReLU(), nn.Linear(token, 6))
         nn.init.orthogonal_(self.move[-1].weight, 0.01)
         nn.init.zeros_(self.move[-1].bias)
+        if gifts:
+            self.price = nn.Linear(width, 2)  # of a card replaced, and of a card turned down
+            self.price_of = nn.Embedding(self.CARDS, 2)
+            for weight in (self.price.weight, self.price.bias, self.price_of.weight):
+                nn.init.zeros_(weight)
+            # For each column content, the kind of card that would complete it (0: none).
+            pairs = [
+                a if a == b >= 2 and 0 < c < a else b if b == c >= 2 and a > b else 0
+                for a, b, c in triples
+            ]
+            self.register_buffer("completes", torch.tensor(pairs), persistent=False)
+            self.register_buffer("kinds", torch.tensor(triples), persistent=False)
         steps = torch.arange(self.KINDS).float()[:, None] * torch.tensor(
             [[self.KINDS**2, self.KINDS, 1]]
         )
@@ -126,6 +147,14 @@ class ColumnNet(nn.Module):
         moves = self.move(torch.relu(columns[:, :4] + self.join(h)[:, None]))
         # Per column: three "place" logits, then three "flip" logits.
         place, flip = moves[:, :, :3].reshape(n, 12), moves[:, :, 3:].reshape(n, 12)
+        if self.gifts:
+            wanted = self.completes[content[:, 4:] - self.contents]  # kinds, one per column
+            mine = obs[:, : SLOTS * self.KINDS].reshape(n, SLOTS, self.KINDS).argmax(-1)
+            given = (mine[:, :, None] == wanted[:, None]).any(-1) & (mine >= 2)
+            price, old = self.price(h), (mine - 2).clamp(min=0)
+            place = place + given * (price[:, :1] + self.price_of(old)[:, :, 0])
+            turned_down = (card[:, None] + 2 == wanted).any(-1)
+            flip = flip + (turned_down * (price[:, 1] + self.price_of(card)[:, 1]))[:, None]
         logits = torch.cat([self.draw(h), place, flip], 1)
         return logits.masked_fill(~mask, -1e9), self.value(h).squeeze(-1)
 
@@ -133,6 +162,18 @@ class ColumnNet(nn.Module):
 def build(config: dict[str, Any]) -> SkyjoNet | ColumnNet:
     options = {k: v for k, v in config.items() if k != "kind"}
     return ColumnNet(**options) if config.get("kind") == "columns" else SkyjoNet(**options)
+
+
+def add_gifts(saved: dict[str, Any]) -> None:
+    """Let the column network of a checkpoint see gifts. It plays as before until trained."""
+    old = len(saved["net"])
+    net = build({**saved["config"], "gifts": True})
+    missing = net.load_state_dict(saved["net"], strict=False).missing_keys
+    saved["config"], saved["net"] = net.config, net.state_dict()
+    if "opt" in saved:  # the new weights come last, so the optimizer's numbering still holds
+        assert list(saved["net"])[old:] == missing
+        for group in saved["opt"]["param_groups"]:
+            group["params"] = list(range(len(list(net.parameters()))))
 
 
 def load(path: str | Path, device: str = "cpu") -> tuple[SkyjoNet | ColumnNet, np.ndarray]:
@@ -224,17 +265,20 @@ def head_to_head(
 class Trainer:
     def __init__(self, args: argparse.Namespace):
         self.args = args
-        self.run = Path(args.run)
-        self.run.mkdir(parents=True, exist_ok=True)
+        self.set_up()
         self.device = args.device or pick_device()
-        self.net = build({"kind": args.net, "width": args.width, "depth": args.depth}).to(
-            self.device
-        )
+        saved = None
+        config: dict[str, Any] = {"kind": args.net, "width": args.width, "depth": args.depth}
+        if args.net == "columns":
+            config["gifts"] = True
+        if self.checkpoint.exists():
+            saved = torch.load(self.checkpoint, map_location=self.device, weights_only=False)
+            config = saved["config"]
+        self.net = build(config).to(self.device)
         self.opt = torch.optim.Adam(self.net.parameters(), lr=args.lr, eps=1e-5)
         self.iteration, self.decisions = 0, 0
         self.results: deque[np.ndarray] = deque(maxlen=20)
-        if self.checkpoint.exists():
-            saved = torch.load(self.checkpoint, map_location=self.device, weights_only=False)
+        if saved is not None:
             self.net.load_state_dict(saved["net"])
             self.opt.load_state_dict(saved["opt"])
             self.iteration, self.decisions = saved["iteration"], saved["decisions"]
@@ -247,6 +291,11 @@ class Trainer:
             self.table = env.win_table(results)
         seeds = np.random.default_rng([args.seed, self.iteration]).integers(1 << 62, size=args.envs)
         self.states, self.rngs = new_games(seeds)
+        self.planted = np.zeros(args.envs, dtype=np.bool_)
+
+    def set_up(self) -> None:
+        self.run = Path(self.args.run)
+        self.run.mkdir(parents=True, exist_ok=True)
 
     @property
     def checkpoint(self) -> Path:
@@ -299,7 +348,9 @@ class Trainer:
                 dones[t],
                 results,
             )
-            self.results.append(results[dones[t]].copy())
+            self.results.append(results[dones[t] & ~self.planted].copy())
+            if self.args.plant > 0:
+                env.plant_pairs(self.states, self.rngs, dones[t], self.planted, self.args.plant)
         last_obs, last_masks = np.zeros_like(obs[0]), np.zeros_like(masks[0])
         env.encode_batch(self.states, last_obs, last_masks, orders)
         players[length] = self.states[:, CURRENT]
@@ -360,6 +411,18 @@ class Trainer:
         explained = 1 - error / float(data["returns"].var())
         return {"entropy": entropy, "explained": explained, "policy_shift": shift}
 
+    def evaluate(self) -> dict[str, object]:
+        """Measure the agent, and refresh the win table from its own recent rounds."""
+        recent = np.concatenate(self.results)
+        if len(recent) > 5000:
+            self.table = env.win_table(recent)
+        pairs = self.args.eval_pairs
+        return {
+            "mean_score": round(float(recent[:, :2].mean()), 2),
+            "vs_greedy": rate(match(self.net, GREEDY, pairs // 4)),
+            "vs_heuristic": rate(match(self.net, HEURISTIC, pairs)),
+        }
+
     def train(self) -> None:
         args = self.args
         stop = {"now": False}
@@ -385,12 +448,7 @@ class Trainer:
                 **{k: round(v, 4) for k, v in stats.items()},
             }
             if self.iteration % args.eval_every == 0:
-                recent = np.concatenate(self.results)
-                line["mean_score"] = round(float(recent[:, :2].mean()), 2)
-                line["vs_greedy"] = rate(match(self.net, GREEDY, args.eval_pairs // 4))
-                line["vs_heuristic"] = rate(match(self.net, HEURISTIC, args.eval_pairs))
-                if len(recent) > 5000:
-                    self.table = env.win_table(recent)
+                line |= self.evaluate()
                 self.save()
             if self.iteration % args.keep_every == 0:
                 self.save(f"iter{self.iteration:06d}.pt")
@@ -419,6 +477,7 @@ def main() -> None:
     p.add_argument("--lam", type=float, default=0.95)
     p.add_argument("--entropy", type=float, default=0.03)
     p.add_argument("--entropy-end", type=float, default=0.002)
+    p.add_argument("--plant", type=float, default=0.25, help="rounds that start with a pair")
     p.add_argument("--anneal", type=float, default=2e9, help="decisions over which to anneal")
     p.add_argument("--eval-every", type=int, default=20)
     p.add_argument("--eval-pairs", type=int, default=1000)

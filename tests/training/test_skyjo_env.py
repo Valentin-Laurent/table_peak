@@ -91,3 +91,32 @@ def test_bots_are_ranked_and_duels_are_fair() -> None:
     assert duel(HEURISTIC, HEURISTIC, 50)[0].mean() == 0.5
     assert duel(GREEDY, RANDOM, 200)[0].mean() > 0.95
     assert duel(HEURISTIC, GREEDY, 500)[0].mean() > 0.75
+
+
+def test_planted_pairs_keep_the_deck_whole_and_show_every_value() -> None:
+    states, rngs = fast.new_games(np.arange(4000))
+    before = states.copy()
+    planted = np.zeros(len(states), dtype=np.bool_)
+    env.plant_pairs(states, rngs, np.ones(len(states), dtype=np.bool_), planted, 0.5)
+    assert abs(planted.mean() - 0.5) < 0.05
+    assert (states[~planted] == before[~planted]).all()
+    pairs = set()
+    for s in states[planted]:
+        cards = [
+            *s[fast.VAL : fast.VAL + 24],
+            *s[fast.DECK : fast.DECK + s[fast.DECK_LEFT]],
+            *s[fast.PILE : fast.PILE + s[fast.PILE_SIZE]],
+        ]
+        assert np.bincount(np.array(cards) + 2).tolist() == fast.COUNTS.tolist()
+        up = s[fast.STATUS : fast.STATUS + 24] == fast.UP
+        for p in range(2):
+            for c in range(4):
+                shown = [
+                    int(s[fast.VAL + 12 * p + c + 4 * r])
+                    for r in range(3)
+                    if up[12 * p + c + 4 * r]
+                ]
+                assert not (len(shown) == 3 and len(set(shown)) == 1)  # would have been cleared
+                if len(shown) >= 2 and len(set(shown)) < len(shown):
+                    pairs |= {v for v in shown if shown.count(v) > 1}
+    assert pairs == set(range(-2, 13))

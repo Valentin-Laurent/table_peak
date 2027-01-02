@@ -82,7 +82,9 @@ def test_review_tells_random_play_from_the_trained_agent() -> None:
     inner = _play(1, [RandomAgent(random.Random(1)), SkyjoNeuralAgent()])
     decisions = review(inner, sims=SIMS)
     costs = [np.mean([d.cost for d in decisions if d.seat == p]) for p in (0, 1)]
-    assert costs[0] > 0.015 > 0.005 > costs[1]
+    # Over 24 rounds: 0.035 for random play, 0.002 for the agent, but one round can reach 0.012.
+    assert costs[0] > 0.015
+    assert costs[1] < costs[0] / 3
     # One entry per decision: everything in the history but the deal, the reveals and the draws.
     players = [step for step in inner.full_history() if step.player >= 0]
     assert len(decisions) == len(players) - 2
