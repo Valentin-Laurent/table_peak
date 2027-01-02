@@ -16,6 +16,7 @@ import os
 import signal
 import time
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -181,16 +182,18 @@ def train(args: argparse.Namespace) -> None:
     replay: deque[tuple[Any, ...]] = deque(maxlen=args.buffer)
     mirror = qs.mirror_actions(args.size)
     budget = args.hours * 3600
-    begin = time.time() - elapsed
+    # Unlike time.time(), this clock pauses while the computer sleeps.
+    begin = time.monotonic() - elapsed
     stop = folder / "STOP"
     stop.unlink(missing_ok=True)
     asked_to_stop: list[int] = []
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda number, _: asked_to_stop.append(number))
     while True:
-        elapsed = time.time() - begin
+        elapsed = time.monotonic() - begin
         progress = elapsed / budget
-        if progress >= 1 or asked_to_stop or stop.exists():
+        late = args.until is not None and datetime.now() >= args.until
+        if progress >= 1 or late or asked_to_stop or stop.exists():
             break
         iteration += 1
         # A new network can first learn from the games of an older one, of any width.
@@ -244,7 +247,7 @@ def train(args: argparse.Namespace) -> None:
 
         row: dict[str, float] = {
             "iteration": iteration,
-            "minutes": round((time.time() - begin) / 60, 2),
+            "minutes": round((time.monotonic() - begin) / 60, 2),
             "positions": positions,
             "policy_loss": round(losses[0] / steps, 4),
             "value_loss": round(losses[1] / steps, 4),
@@ -264,7 +267,7 @@ def train(args: argparse.Namespace) -> None:
         state = {
             "config": net.config, "net": net.state_dict(), "average": average.state_dict(),
             "opt": opt.state_dict(), "step": step, "iteration": iteration,
-            "positions": positions, "elapsed": time.time() - begin,
+            "positions": positions, "elapsed": time.monotonic() - begin,
         }  # fmt: skip
         torch.save(state, folder / "tmp.pt")
         os.replace(folder / "tmp.pt", last)
@@ -287,6 +290,7 @@ def main() -> None:
     p.add_argument("--teacher", default="", help="checkpoint that plays the first games")
     p.add_argument("--teacher-iterations", type=int, default=40)
     p.add_argument("--hours", type=float, default=1.0)
+    p.add_argument("--until", type=datetime.fromisoformat, help="local date and time to stop at")
     p.add_argument("--device", default=pick_device())
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--size", type=int, default=5)
